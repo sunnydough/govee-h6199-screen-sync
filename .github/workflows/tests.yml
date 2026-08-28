@@ -22,3 +22,17 @@ jobs:
         run: python h6199_service.py --self-test
       - name: Frontend contract test
         run: python test_frontend_contract.py
+      - name: Validate launcher syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path .\start-h6199.ps1),
+            [ref]$tokens,
+            [ref]$parseErrors
+          ) | Out-Null
+          if ($parseErrors.Count) {
+            $parseErrors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }

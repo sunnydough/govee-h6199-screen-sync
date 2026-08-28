@@ -36,6 +36,21 @@ Close Govee Home on nearby phones while connecting because the controller may ac
 
 ## Run from source
 
+### Automated Windows launcher
+
+Double-click `start-h6199.cmd`. On the first run it creates `.venv`, activates it for the launcher, installs `requirements.txt`, starts the loopback service in the background, waits until it is healthy, and opens the interface. It automatically prefers Firefox and then Chrome.
+
+You can select a browser explicitly from PowerShell or Command Prompt:
+
+```powershell
+.\start-h6199.cmd -Browser Firefox
+.\start-h6199.cmd -Browser Chrome
+```
+
+Use `-ForceInstall` to reinstall dependencies or `-SetupOnly` to prepare the virtual environment without starting the service. Subsequent launches skip `pip install` unless `requirements.txt` changed.
+
+### Manual setup
+
 ```powershell
 git clone https://github.com/sunnydough/govee-h6199-screen-sync.git
 cd govee-h6199-screen-sync
@@ -45,7 +60,7 @@ python -m pip install -r requirements.txt
 python h6199_service.py
 ```
 
-The service opens the interface in the default browser. Relaunching it while an instance is already running reopens the existing interface.
+The manual command opens the interface in the default browser. Relaunching it while an instance is already running reopens the existing interface.
 
 ## Verify
 
