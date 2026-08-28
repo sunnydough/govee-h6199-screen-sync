@@ -21,6 +21,19 @@ web-settings.json
 *.tmp
 *.pid
 
+# Secrets and local credentials
+.env
+.env.*
+!.env.example
+.pypirc
+pip.ini
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
 # Screen captures and diagnostics
 preview*.jpg
 preview*.jpeg
@@ -28,6 +41,14 @@ preview*.png
 capture*/
 captures/
 screenshots/
+*.pcap
+*.pcapng
+*.har
+*.etl
+*.evtx
+*.dmp
+*btsnoop*
+*bugreport*
 
 # Editors and OS
 .idea/
