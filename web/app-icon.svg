@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="H6199 Studio">
+  <style>
+    .display { fill: none; stroke: #f7f7f3; }
+    .stand { fill: #f7f7f3; }
+    @media (prefers-color-scheme: light) {
+      .display { stroke: #090909; }
+      .stand { fill: #090909; }
+    }
+  </style>
+  <g fill="none" stroke="#ffd400" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M72 154v-35a31 31 0 0 1 31-31h37"/>
+    <path d="M184 88h54"/>
+    <path d="M274 88h54"/>
+    <path d="M372 88h37a31 31 0 0 1 31 31v35"/>
+    <path d="M440 198v48"/>
+    <path d="M440 290v34a31 31 0 0 1-31 31h-36"/>
+    <path d="M329 355h-49"/>
+    <path d="M232 355h-49"/>
+    <path d="M139 355h-36a31 31 0 0 1-31-31v-34"/>
+    <path d="M72 246v-48"/>
+  </g>
+  <rect class="display" x="108" y="142" width="296" height="176" rx="20" stroke-width="22"/>
+  <path class="stand" d="M240 317h32v43c0 11 6 21 16 27l14 8v17h-92v-17l14-8c10-6 16-16 16-27z"/>
+</svg>
