@@ -8,6 +8,10 @@ H6199 Studio is an open-source Windows ambient screen-lighting controller for th
 > [!IMPORTANT]
 > This project is unofficial and is not affiliated with or endorsed by Govee. Hardware and firmware revisions may behave differently.
 
+## Interface
+
+![H6199 Studio interface showing device controls, the live screen map, color selection, physical segment mapping, and activity history](docs/images/h6199-studio-ui.png)
+
 ## Features
 
 - Local-only browser interface served on `127.0.0.1`
