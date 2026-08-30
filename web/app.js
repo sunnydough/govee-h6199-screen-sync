@@ -19,6 +19,8 @@ const ui = {
   activitySignature: "",
   deliverySignature: "",
   devicesSignature: "",
+  bulbDevicesSignature: "",
+  bulbBrightnessTimer: null,
   monitorsSignature: "",
   zoneLabelsSignature: "",
   zoneMapSignature: "",
@@ -45,6 +47,12 @@ const ui = {
 };
 
 const LIVE_MAP_STORAGE_KEY = "h6199.liveMapVisible";
+
+const STRIP_WHEEL_COLORS = Object.freeze([
+  "#FF0000", "#FF8000", "#FFFF00", "#80FF00",
+  "#00FF00", "#00FF80", "#00FFFF", "#0080FF",
+  "#0000FF", "#8000FF", "#FF00FF", "#FF0080",
+]);
 
 const DEFAULT_ZONE_CALIBRATION = Object.freeze({
   offset: 0,
@@ -322,6 +330,17 @@ function syncButtonAvailability() {
   $("#connectButton").disabled = Boolean(
     state.connecting || ui.busyButtons.has($("#connectButton")) || (!state.connected && !select.value)
   );
+  const bulb = state.bulb || {};
+  $$('[data-requires-bulb]').forEach((control) => {
+    control.disabled = !bulb.connected || ui.busyButtons.has(control);
+  });
+  const bulbSelect = $("#bulbDeviceSelect");
+  bulbSelect.disabled = Boolean(bulb.connected || bulb.connecting);
+  $("#bulbConnectButton").disabled = Boolean(
+    bulb.connecting
+    || ui.busyButtons.has($("#bulbConnectButton"))
+    || (!bulb.connected && !bulbSelect.value)
+  );
 }
 
 async function runAction(button, action, successMessage = "") {
@@ -389,28 +408,53 @@ function drawColorWheel() {
   const context = canvas.getContext("2d");
   const { width, height } = canvas;
   const cx = width / 2, cy = height / 2, radius = width / 2 - 4;
-  const image = context.createImageData(width, height);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const dx = x-cx, dy = y-cy, distance = Math.hypot(dx,dy);
-      const offset = (y*width+x)*4;
-      if (distance <= radius) {
-        const hue = (Math.atan2(dy,dx)/(Math.PI*2)+1)%1;
-        const saturation = Math.min(1,distance/radius);
-        const [r,g,b] = hsvToRgb(hue,saturation,1);
-        const fade = Math.min(1,(radius-distance)/1.5);
-        image.data.set([r,g,b,Math.round(255*fade)],offset);
-      } else {
-        image.data.set([0,0,0,0],offset);
-      }
-    }
-  }
-  context.putImageData(image,0,0);
+  const innerRadius = radius * .29;
+  const step = Math.PI * 2 / STRIP_WHEEL_COLORS.length;
+  context.clearRect(0,0,width,height);
+  STRIP_WHEEL_COLORS.forEach((color,index)=>{
+    const start = (index-.5)*step;
+    const end = (index+.5)*step;
+    context.beginPath();
+    context.arc(cx,cy,radius,start,end);
+    context.arc(cx,cy,innerRadius,end,start,true);
+    context.closePath();
+    context.fillStyle=color;
+    context.fill();
+    context.strokeStyle="rgba(0,0,0,.62)";
+    context.lineWidth=2;
+    context.stroke();
+  });
+  context.beginPath();
+  context.arc(cx,cy,innerRadius-2,0,Math.PI*2);
+  context.fillStyle="#FFFFFF";
+  context.fill();
+  context.strokeStyle="rgba(0,0,0,.72)";
+  context.lineWidth=3;
+  context.stroke();
   context.beginPath();
   context.arc(cx,cy,radius,0,Math.PI*2);
-  context.strokeStyle="rgba(255,255,255,.2)";
+  context.strokeStyle="rgba(255,255,255,.28)";
   context.lineWidth=1;
   context.stroke();
+  context.fillStyle="#333";
+  context.font="700 10px Segoe UI, sans-serif";
+  context.textAlign="center";
+  context.textBaseline="middle";
+  context.fillText("WHITE",cx,cy);
+}
+
+function wheelSelectionPosition() {
+  if (ui.wheelSaturation < .08) return { hue:0, distance:0 };
+  const segment = Math.round(ui.wheelHue*STRIP_WHEEL_COLORS.length)%STRIP_WHEEL_COLORS.length;
+  return {
+    hue:segment/STRIP_WHEEL_COLORS.length,
+    distance:.68,
+  };
+}
+
+function segmentedWheelColor(hue) {
+  const segment = Math.round(hue*STRIP_WHEEL_COLORS.length)%STRIP_WHEEL_COLORS.length;
+  return STRIP_WHEEL_COLORS[segment];
 }
 
 function updateWheelCursor() {
@@ -418,11 +462,27 @@ function updateWheelCursor() {
   const size = canvas.clientWidth;
   if (!size) return;
   const radius = Math.max(0, size / 2 - 4);
-  const angle = ui.wheelHue * Math.PI * 2;
-  const distance = ui.wheelSaturation * radius;
+  const position = wheelSelectionPosition();
+  const angle = position.hue * Math.PI * 2;
+  const distance = position.distance * radius;
   const cursor = $("#wheelCursor");
   cursor.style.left = `${size/2 + Math.cos(angle)*distance}px`;
   cursor.style.top = `${size/2 + Math.sin(angle)*distance}px`;
+}
+
+function wheelPointer(event) {
+  const canvas = $("#colorWheel");
+  const rect = canvas.getBoundingClientRect();
+  const cx = rect.width/2, cy = rect.height/2;
+  const dx = event.clientX-rect.left-cx, dy = event.clientY-rect.top-cy;
+  const radius = rect.width/2-4;
+  const distance = Math.hypot(dx,dy);
+  if (distance <= radius*.29) {
+    setColor("#FFFFFF",true,true);
+    return;
+  }
+  const hue = (Math.atan2(dy,dx)/(Math.PI*2)+1)%1;
+  setColor(segmentedWheelColor(hue),true,true);
 }
 
 function renderDelivery(status, message, color = ui.currentColor) {
@@ -465,18 +525,13 @@ function setColor(hex, syncWheel = true, markDirty = true) {
   return true;
 }
 
-function wheelPointer(event) {
-  const canvas = $("#colorWheel");
-  const rect = canvas.getBoundingClientRect();
-  const cx = rect.width/2, cy = rect.height/2;
-  let dx = event.clientX-rect.left-cx, dy = event.clientY-rect.top-cy;
-  const radius = rect.width/2-4;
-  const distance = Math.hypot(dx,dy);
-  if (distance > radius) { dx *= radius/distance; dy *= radius/distance; }
-  ui.wheelHue = (Math.atan2(dy,dx)/(Math.PI*2)+1)%1;
-  ui.wheelSaturation = Math.min(1,Math.hypot(dx,dy)/radius);
-  setColor(rgbToHex(hsvToRgb(ui.wheelHue,ui.wheelSaturation)),false,true);
-  updateWheelCursor();
+function setBulbPickerColor(hex) {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return false;
+  const normalized = rgbToHex(rgb);
+  $("#bulbHexInput").value = normalized;
+  $("#bulbColorInput").value = normalized.toLowerCase();
+  return true;
 }
 
 function setTab(tab) {
@@ -984,6 +1039,7 @@ function initializeFromState(state) {
   setColor(state.settings.solidColor,true,false);
   const values = {
     deviceBrightness: state.settings.deviceBrightness,
+    bulbBrightness: state.settings.bulbBrightness ?? 100,
     fpsRange: state.settings.fps,
     paletteRange: state.settings.paletteSize,
     smoothingRange: Math.round(state.settings.smoothing*100),
@@ -996,6 +1052,7 @@ function initializeFromState(state) {
     input.value=value;
     setRangeFill(input);
   });
+  setBulbPickerColor(state.settings.bulbColor || "#FFD400");
   syncAdvancedFromSettings(state,true);
   updateRangeOutputs();
   setLiveMapVisibility(readLiveMapPreference(),{persist:false});
@@ -1027,6 +1084,10 @@ function renderActivity(items) {
 function updateState(state) {
   ui.state=state;
   ui.token=state.token;
+  const bulb=state.bulb || {
+    devices: [], connected: false, connecting: false, connectedAddress: "", powerOn: false,
+    brightness: 100, brightnessRaw: 0, brightnessKnown: false, status: "Unavailable",
+  };
   if (!ui.initialized) initializeFromState(state);
   else {
     populateMonitors(state);
@@ -1050,11 +1111,20 @@ function updateState(state) {
   setText("#versionText",`v${state.version}`);
 
   const connecting = Boolean(state.connecting);
+  const bulbConnecting = Boolean(bulb.connecting);
+  const anyConnected = Boolean(state.connected || bulb.connected);
+  const anyConnecting = Boolean(connecting || bulbConnecting);
   const badge=$("#connectionBadge");
-  const connectionMode = state.connected ? "online" : connecting ? "connecting" : "offline";
+  const connectionMode = anyConnected ? "online" : anyConnecting ? "connecting" : "offline";
   badge.className=`connection-badge ${connectionMode}`;
   const transportHealthy=Boolean(state.transport?.healthy);
-  setText(badge.querySelector("b"),state.connected ? (transportHealthy ? "BLE ACK" : "Connected") : connecting ? "Connecting" : "Offline");
+  setText(badge.querySelector("b"),state.connected && bulb.connected
+    ? "2 BLE links"
+    : state.connected
+      ? (transportHealthy ? "H6199 ACK" : "H6199")
+      : bulb.connected
+        ? "H6001"
+        : anyConnecting ? "Connecting" : "Offline");
 
   setButtonLabel($("#connectButton"), state.connected ? "Disconnect" : connecting ? "Connecting" : "Connect");
   const connectionHint = $("#connectionHint");
@@ -1082,6 +1152,54 @@ function updateState(state) {
   } else if (state.connected && select.value !== state.connectedAddress) {
     select.value=state.connectedAddress;
   }
+
+  const bulbSelect=$("#bulbDeviceSelect");
+  const bulbDevices=bulb.devices || [];
+  const bulbDevicesSignature=JSON.stringify(bulbDevices.map(({name,address})=>[name,address]));
+  if (bulbDevicesSignature !== ui.bulbDevicesSignature) {
+    ui.bulbDevicesSignature=bulbDevicesSignature;
+    const selected=bulbSelect.value;
+    if (bulbDevices.length) {
+      bulbSelect.replaceChildren(...bulbDevices.map((device)=>new Option(`${device.name} · ${device.address}`,device.address)));
+      if (bulbDevices.some((device)=>device.address===bulb.connectedAddress)) bulbSelect.value=bulb.connectedAddress;
+      else if (bulbDevices.some((device)=>device.address===selected)) bulbSelect.value=selected;
+      else bulbSelect.selectedIndex=0;
+    } else {
+      bulbSelect.replaceChildren(new Option("Searching for H6001...", ""));
+    }
+  } else if (bulb.connected && bulbSelect.value !== bulb.connectedAddress) {
+    bulbSelect.value=bulb.connectedAddress;
+  }
+
+  setButtonLabel($("#bulbConnectButton"),bulb.connected ? "Disconnect" : bulbConnecting ? "Connecting" : "Connect");
+  setText("#bulbConnectionHint",bulb.connected
+    ? `Connected to ${bulb.connectedAddress}`
+    : bulbConnecting
+      ? "Opening a separate Bluetooth link to the bulb."
+      : bulbDevices.length
+        ? "H6001 found. Connect to enable its controls."
+        : "The shared scan finds both Govee devices.");
+  const bulbBadge=$("#bulbBadge");
+  bulbBadge.className=`mini-status ${bulb.connected ? "online" : bulbConnecting ? "connecting" : "offline"}`;
+  setText(bulbBadge.querySelector("span"),bulb.connected ? "Connected" : bulbConnecting ? "Linking" : "Offline");
+  $(".bulb-card").classList.toggle("connected",Boolean(bulb.connected));
+  $(".bulb-card").classList.toggle("powered",Boolean(bulb.connected && bulb.powerOn));
+  const bulbPower=$("#bulbPowerButton");
+  bulbPower.classList.toggle("on",Boolean(bulb.connected && bulb.powerOn));
+  bulbPower.setAttribute("aria-checked",String(Boolean(bulb.connected && bulb.powerOn)));
+  setText("#bulbPowerState",!bulb.connected ? (bulbConnecting ? "LINKING" : "OFFLINE") : bulb.powerOn ? "ON" : "STANDBY");
+  setText("#bulbPowerHint",!bulb.connected ? "Connect to control the bulb" : bulb.powerOn ? "Click to turn the bulb off" : "Click to turn the bulb on");
+  const bulbBrightness=$("#bulbBrightness");
+  if (bulb.brightnessKnown && document.activeElement !== bulbBrightness) {
+    bulbBrightness.value=bulb.brightness;
+    setRangeFill(bulbBrightness);
+    setText("#bulbBrightnessOutput",`${bulb.brightness}%`);
+  }
+  setText("#bulbBrightnessHint",!bulb.connected
+    ? "Connect to read the bulb's reported level."
+    : bulb.brightnessKnown
+      ? `Bulb reports ${bulb.brightness}% · raw ${bulb.brightnessRaw}/100`
+      : "Waiting for brightness readback...");
 
   const powerOn = Boolean(state.connected && state.powerOn);
   $(".connection-card").classList.toggle("connected", Boolean(state.connected));
@@ -1116,6 +1234,7 @@ function updateState(state) {
 
 function updateRangeOutputs() {
   $("#brightnessOutput").textContent=`${$("#deviceBrightness").value}%`;
+  $("#bulbBrightnessOutput").textContent=`${$("#bulbBrightness").value}%`;
   $("#fpsOutput").textContent=$("#fpsRange").value;
   $("#paletteOutput").textContent=Number($("#paletteRange").value)===15 ? "OFF" : $("#paletteRange").value;
   $("#smoothingOutput").textContent=`${$("#smoothingRange").value}%`;
@@ -1284,6 +1403,41 @@ function bindEvents() {
     }
   }));
 
+  $("#bulbConnectButton").addEventListener("click",()=>runAction($("#bulbConnectButton"),async()=>{
+    if (ui.state?.bulb?.connected) await post("/api/bulb/disconnect");
+    else {
+      const address=$("#bulbDeviceSelect").value;
+      if (!address) throw new Error("No H6001 bulb is selected. Scan first.");
+      await post("/api/bulb/connect",{address});
+    }
+  }));
+
+  $("#bulbPowerButton").addEventListener("click",()=>runAction($("#bulbPowerButton"),async()=>{
+    const next=!Boolean(ui.state?.bulb?.powerOn);
+    await post("/api/bulb/power",{on:next});
+    toast(next ? "Bulb powered on" : "Bulb powered off");
+  }));
+
+  $("#bulbColorInput").addEventListener("input",(event)=>setBulbPickerColor(event.target.value));
+  $("#bulbHexInput").addEventListener("change",(event)=>{
+    if (!setBulbPickerColor(event.target.value)) {
+      toast("Enter a valid six-digit bulb color",true);
+      setBulbPickerColor(ui.state?.settings?.bulbColor || "#FFD400");
+    }
+  });
+  $("#bulbMatchButton").addEventListener("click",()=>{
+    const targetColor=ui.currentColor;
+    runAction($("#bulbMatchButton"),async()=>{
+      setBulbPickerColor(targetColor);
+      await post("/api/bulb/color",{color:targetColor});
+    },`Bulb matched to ${targetColor}`);
+  });
+  $("#bulbApplyButton").addEventListener("click",()=>runAction($("#bulbApplyButton"),async()=>{
+    const color=$("#bulbHexInput").value;
+    if (!setBulbPickerColor(color)) throw new Error("Enter a valid six-digit bulb color");
+    await post("/api/bulb/color",{color:$("#bulbHexInput").value});
+  },()=>`Bulb set to ${$("#bulbHexInput").value}`));
+
   $("#masterPowerButton").addEventListener("click",()=>runAction($("#masterPowerButton"),async()=>{
     const next=!Boolean(ui.state?.powerOn);
     await post("/api/power",{on:next});
@@ -1340,6 +1494,21 @@ function bindEvents() {
       else await saveSettings({deviceBrightness:value});
       toast(`Brightness set to ${value}%`);
     } catch (error) { toast(error.message,true); }
+  });
+  const sendBulbBrightness=async(value,notify=false)=>{
+    try {
+      await post("/api/bulb/brightness",{value});
+      if (notify) toast(`Bulb brightness set to ${value}%`);
+    } catch (error) { toast(error.message,true); }
+  };
+  $("#bulbBrightness").addEventListener("input",(event)=>{
+    clearTimeout(ui.bulbBrightnessTimer);
+    const value=Number(event.target.value);
+    ui.bulbBrightnessTimer=setTimeout(()=>sendBulbBrightness(value),180);
+  });
+  $("#bulbBrightness").addEventListener("change",async(event)=>{
+    clearTimeout(ui.bulbBrightnessTimer);
+    await sendBulbBrightness(Number(event.target.value),true);
   });
   $("#monitorSelect").addEventListener("change",async()=>{
     try { await saveSettings(); } catch (error) { toast(error.message,true); }
@@ -1453,9 +1622,9 @@ function bindEvents() {
 
 function pollDelay() {
   if (document.hidden) return 8000;
-  if (ui.state?.connecting) return 750;
+  if (ui.state?.connecting || ui.state?.bulb?.connecting) return 750;
   if (["preview","screen"].includes(ui.state?.mode)) return 1500;
-  if (ui.state?.connected) return 2500;
+  if (ui.state?.connected || ui.state?.bulb?.connected) return 2500;
   return 3000;
 }
 

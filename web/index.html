@@ -38,13 +38,17 @@
 
     <main class="workspace">
       <aside class="control-column">
+        <div class="device-group-heading strip-group-heading">
+          <div><span>PRIMARY LIGHT</span><h2>H6199 light strip</h2><p>Device, light mode, screen map, and physical segment mapping</p></div>
+          <strong>RGBIC · 15 ZONES</strong>
+        </div>
         <section class="card connection-card">
           <div class="card-heading">
             <div class="heading-copy">
               <span class="section-number">01</span>
-              <div><h2>Device</h2><p>Bluetooth connection and master output</p></div>
+              <div><h2>Strip device</h2><p>Bluetooth connection and master output</p></div>
             </div>
-            <button id="scanButton" class="button quiet compact-button" type="button" data-tooltip="Search nearby Bluetooth devices for a compatible Govee H6199 controller."><span class="button-label">Scan</span></button>
+            <button id="scanButton" class="button quiet compact-button" type="button" data-tooltip="Search nearby Bluetooth devices for the H6199 controller and H6001 bulb."><span class="button-label">Scan</span></button>
           </div>
 
           <div class="device-control">
@@ -58,7 +62,7 @@
 
           <button id="masterPowerButton" class="power-control" type="button" role="switch" aria-checked="false" data-requires-connection data-tooltip="Turn the entire light strip on or off. Turning it off also stops active screen capture output." disabled>
             <span class="power-icon" aria-hidden="true"><i></i></span>
-            <span class="power-copy"><strong>Master power</strong><small id="powerHint">Connect to control the strip</small></span>
+            <span class="power-copy"><strong>Strip power</strong><small id="powerHint">Connect to control the strip</small></span>
             <span id="powerState" class="power-state">OFFLINE</span>
           </button>
 
@@ -74,11 +78,65 @@
           </div>
         </section>
 
+        <div class="device-group-heading bulb-group-heading">
+          <div><span>SECONDARY LIGHT</span><h2>H6001 bulb</h2><p>Independent device, color, brightness, and power</p></div>
+          <strong>RGB · 1 LIGHT</strong>
+        </div>
+        <section class="card bulb-card">
+          <div class="card-heading compact-heading">
+            <div class="heading-copy">
+              <span class="section-number">AUX</span>
+              <div><h2>H6001 bulb</h2><p>Independent Bluetooth accessory control</p></div>
+            </div>
+            <div id="bulbBadge" class="mini-status offline"><i></i><span>Offline</span></div>
+          </div>
+
+          <div class="bulb-layout">
+          <div class="bulb-device-panel">
+          <div class="device-control">
+            <label class="field-label" for="bulbDeviceSelect">BLUETOOTH BULB</label>
+            <div class="field-row">
+              <select id="bulbDeviceSelect" aria-label="H6001 Bluetooth bulb" data-tooltip="Choose the nearby Govee H6001 bulb."><option value="">Searching for H6001...</option></select>
+              <button id="bulbConnectButton" class="button secondary connect-button" type="button" data-tooltip="Open or close a separate Bluetooth connection to the bulb."><span class="button-label">Connect</span></button>
+            </div>
+            <p id="bulbConnectionHint" class="field-hint">The shared scan finds both Govee devices.</p>
+          </div>
+
+          <button id="bulbPowerButton" class="power-control accessory-power" type="button" role="switch" aria-checked="false" data-requires-bulb data-tooltip="Turn the H6001 bulb on or off without changing the H6199 strip." disabled>
+            <span class="power-icon" aria-hidden="true"><i></i></span>
+            <span class="power-copy"><strong>Bulb power</strong><small id="bulbPowerHint">Connect to control the bulb</small></span>
+            <span id="bulbPowerState" class="power-state">OFFLINE</span>
+          </button>
+          </div>
+
+          <div class="bulb-output-panel">
+          <div class="bulb-brightness-control">
+          <div class="range-header">
+            <label for="bulbBrightness">BULB BRIGHTNESS</label>
+            <output id="bulbBrightnessOutput">100%</output>
+          </div>
+          <input id="bulbBrightness" class="range" type="range" min="1" max="100" value="100" data-requires-bulb data-tooltip="Set the H6001 bulb brightness independently." disabled>
+          <p id="bulbBrightnessHint" class="field-hint">Connect to read the bulb's reported level.</p>
+          </div>
+
+          <div class="bulb-color-control">
+            <label class="field-label" for="bulbHexInput">BULB COLOR</label>
+            <div class="bulb-color-row">
+              <input id="bulbColorInput" type="color" value="#ffd400" aria-label="Bulb color picker" data-tooltip="Choose a color for the H6001 bulb.">
+              <input id="bulbHexInput" type="text" value="#FFD400" maxlength="7" spellcheck="false" aria-label="Bulb hex color">
+              <button id="bulbApplyButton" class="button accent" type="button" data-requires-bulb data-tooltip="Power on the bulb and apply this color." disabled><span class="button-label">Apply</span></button>
+            </div>
+            <button id="bulbMatchButton" class="button quiet full compact-button" type="button" data-requires-bulb data-tooltip="Apply the currently selected strip color to the H6001 bulb immediately." disabled><span class="button-label">Match selected strip color</span></button>
+          </div>
+          </div>
+          </div>
+        </section>
+
         <section class="card mode-card">
           <div class="card-heading compact-heading">
             <div class="heading-copy">
               <span class="section-number">02</span>
-              <div><h2>Light mode</h2><p>Choose a static color or mirror your display</p></div>
+              <div><h2>Strip light mode</h2><p>Choose a static color or mirror your display</p></div>
             </div>
           </div>
 
@@ -90,8 +148,8 @@
 
           <div id="solidPanel" class="mode-panel active" role="tabpanel">
             <div class="color-layout">
-              <div class="wheel-wrap" data-tooltip="Click or drag anywhere on the wheel to choose the solid output color.">
-                <canvas id="colorWheel" width="244" height="244" aria-label="Color wheel"></canvas>
+              <div class="wheel-wrap" data-tooltip="Choose one of twelve hardware-safe saturated colors, or select white in the center.">
+                <canvas id="colorWheel" width="244" height="244" aria-label="Segmented strip color selector with twelve saturated hues and white"></canvas>
                 <div id="wheelCursor" class="wheel-cursor" aria-hidden="true"></div>
               </div>
               <div class="color-tools">
@@ -103,14 +161,14 @@
                   </div>
                 </div>
                 <div class="swatches" aria-label="Quick colors">
-                  <button data-color="#FFD400" class="swatch yellow" title="Yellow" aria-label="Yellow"></button>
+                  <button data-color="#FFFF00" class="swatch yellow" title="Yellow" aria-label="Yellow"></button>
                   <button data-color="#FFFFFF" class="swatch white" title="White" aria-label="White"></button>
-                  <button data-color="#FF3B30" class="swatch red" title="Red" aria-label="Red"></button>
-                  <button data-color="#34C759" class="swatch green" title="Green" aria-label="Green"></button>
-                  <button data-color="#0A84FF" class="swatch blue" title="Blue" aria-label="Blue"></button>
-                  <button data-color="#AF52DE" class="swatch purple" title="Purple" aria-label="Purple"></button>
+                  <button data-color="#FF0000" class="swatch red" title="Red" aria-label="Red"></button>
+                  <button data-color="#00FF00" class="swatch green" title="Green" aria-label="Green"></button>
+                  <button data-color="#0000FF" class="swatch blue" title="Blue" aria-label="Blue"></button>
+                  <button data-color="#8000FF" class="swatch purple" title="Purple" aria-label="Purple"></button>
                 </div>
-                <p class="tool-note">One color is sent across all 15 logical segments.</p>
+                <p class="tool-note">The segmented wheel avoids unreliable low-saturation mixtures. Exact hex entry remains available for advanced testing.</p>
               </div>
             </div>
             <div id="solidDeliveryCard" class="delivery-card" data-status="idle" aria-live="polite">
@@ -124,7 +182,7 @@
                 <b></b>
                 <div class="route-node"><i></i><span>15 ZONES</span></div>
                 <b></b>
-                <div class="route-node"><i></i><span>H6199</span></div>
+                <div class="route-node"><i></i><span>H6199 STRIP</span></div>
               </div>
             </div>
             <button id="applySolidButton" class="button accent full primary-action" type="button" data-requires-connection data-tooltip="Stop Screen Sync and apply the selected color uniformly to every segment." disabled>
@@ -234,7 +292,7 @@
           <div class="card-heading">
             <div class="heading-copy">
               <span class="section-number">03</span>
-              <div><h2>Live screen map</h2><p>Sampling zones on the selected display</p></div>
+              <div><h2>Strip screen map</h2><p>H6199 sampling zones on the selected display</p></div>
             </div>
             <div class="preview-heading-actions">
               <button id="liveMapToggle" class="map-visibility-toggle" type="button" role="switch" aria-checked="true" data-tooltip="Show or hide the browser's live screen visualization. Hiding it does not stop Screen Sync and reduces preview refresh work.">
@@ -266,7 +324,7 @@
             <div class="card-heading mapping-heading">
               <div class="heading-copy">
                 <span class="section-number">04</span>
-                <div><h2>Physical segment map</h2><p>S01-S11 are independently addressable. S12-S15 are screen-source zones averaged into the remaining whole-strip fallback area.</p></div>
+                <div><h2>Strip segment map</h2><p>S01-S11 are independently addressable. S12-S15 are screen-source zones averaged into the remaining whole-strip fallback area.</p></div>
               </div>
             </div>
             <div id="calibrationGuide" class="calibration-guide" aria-live="polite" hidden>
@@ -307,7 +365,7 @@
     </main>
 
     <footer class="footer">
-      <div><strong>H6199 Studio</strong><span id="versionText">v1.3.4</span></div>
+      <div><strong>H6199 Studio</strong><span id="versionText">v1.4.4</span></div>
       <div class="footer-actions"><span>Local hardware bridge</span><button id="shutdownButton" class="footer-button" type="button" data-tooltip="Disconnect Bluetooth and stop the local controller service completely.">Stop service</button></div>
     </footer>
   </div>

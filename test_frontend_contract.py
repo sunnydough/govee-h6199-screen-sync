@@ -44,6 +44,15 @@ def main() -> int:
         "applyAdvancedButton",
         "liveMapToggle",
         "liveMapBody",
+        "bulbDeviceSelect",
+        "bulbConnectButton",
+        "bulbPowerButton",
+        "bulbBrightness",
+        "bulbBrightnessHint",
+        "bulbColorInput",
+        "bulbHexInput",
+        "bulbApplyButton",
+        "bulbMatchButton",
     }
     assert required <= parser.ids, f"Advanced controls missing: {sorted(required - parser.ids)}"
     assert 'data-preset="latency"' in html, "Low Latency profile button is missing"
@@ -53,6 +62,18 @@ def main() -> int:
     assert re.search(r'id="liveMapToggle"[^>]*role="switch"', html), "Live map toggle must expose switch semantics"
     assert 'LIVE_MAP_STORAGE_KEY = "h6199.liveMapVisible"' in javascript, "Live map preference must persist locally"
     assert "ui.liveMapVisible && state.previewAvailable" in javascript, "Hidden maps must suspend preview refreshes"
+    assert 'post("/api/bulb/connect"' in javascript, "H6001 connection control is missing"
+    assert 'post("/api/bulb/color"' in javascript, "H6001 color control is missing"
+    assert re.search(r'id="bulbMatchButton"[^>]*data-requires-bulb', html), "Bulb match must require a live bulb"
+    assert 'await post("/api/bulb/color",{color:targetColor})' in javascript, "Bulb match must apply the strip color immediately"
+    assert "Bulb reports ${bulb.brightness}%" in javascript, "H6001 brightness readback is missing"
+    assert 'class="device-group-heading strip-group-heading"' in html, "H6199 controls need a group heading"
+    assert 'class="device-group-heading bulb-group-heading"' in html, "H6001 controls need a group heading"
+    assert 'const STRIP_WHEEL_COLORS = Object.freeze([' in javascript, "Segmented strip palette is missing"
+    assert javascript.count("function wheelPointer(") == 1, "Strip wheel must have one pointer handler"
+    assert 'setColor(segmentedWheelColor(hue),true,true)' in javascript, "Strip wheel must snap to safe colors"
+    assert 'setColor("#FFFFFF",true,true)' in javascript, "Strip wheel must expose a white center"
+    assert 'aria-label="Segmented strip color selector' in html, "Segmented wheel needs an accessible label"
     print(f"Frontend contract passed: {len(parser.ids)} IDs, {len(referenced)} static references")
     return 0
 

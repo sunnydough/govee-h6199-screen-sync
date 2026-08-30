@@ -281,7 +281,7 @@ def xor_checksum(payload: Sequence[int]) -> int:
 
 def build_packet(data: Sequence[int]) -> bytes:
     if len(data) > 19:
-        raise ValueError("An H6199 frame can contain at most 19 payload bytes")
+        raise ValueError("A Govee frame can contain at most 19 payload bytes")
     frame = bytearray(20)
     frame[: len(data)] = bytes(data)
     frame[19] = xor_checksum(frame[:19])
@@ -301,13 +301,19 @@ def segment_masks(segments: Iterable[int]) -> tuple[int, int]:
     return left, right
 
 
-def segment_color_packet(rgb: RGB, segments: Iterable[int]) -> bytes:
+def h6199_wire_rgb(rgb: RGB) -> RGB:
+    """Clamp logical RGB for the H6199's standard R-G-B wire order."""
     red, green, blue = (max(0, min(255, int(value))) for value in rgb)
+    return red, green, blue
+
+
+def segment_color_packet(rgb: RGB, segments: Iterable[int]) -> bytes:
+    wire_red, wire_green, wire_blue = h6199_wire_rgb(rgb)
     left, right = segment_masks(segments)
     if left == 0 and right == 0:
         raise ValueError("At least one segment is required")
     return build_packet(
-        [0x33, 0x05, 0x15, 0x01, red, green, blue]
+        [0x33, 0x05, 0x15, 0x01, wire_red, wire_green, wire_blue]
         + ([0x00] * 5)
         + [left, right]
     )
@@ -418,9 +424,9 @@ def segment_write_plan(
 
 def static_color_packet(rgb: RGB) -> bytes:
     """Select H6199 static mode and set one color across every segment."""
-    red, green, blue = (max(0, min(255, int(value))) for value in rgb)
+    wire_red, wire_green, wire_blue = h6199_wire_rgb(rgb)
     return build_packet(
-        [0x33, 0x05, 0x15, 0x01, red, green, blue]
+        [0x33, 0x05, 0x15, 0x01, wire_red, wire_green, wire_blue]
         + ([0x00] * 5)
         + [0xFF, 0x7F]
     )
@@ -432,11 +438,24 @@ def brightness_packet(percent: int) -> bytes:
     return build_packet([0x33, 0x04, raw])
 
 
+def h6001_brightness_packet(percent: int) -> bytes:
+    """Build the H6001 brightness command using this revision's 0-100 scale."""
+    percent = max(0, min(100, int(percent)))
+    return build_packet([0x33, 0x04, percent])
+
+
+def h6001_color_packet(rgb: RGB) -> bytes:
+    """Build the H6001 manual RGB command (observed color mode 0x0D)."""
+    red, green, blue = (max(0, min(255, int(value))) for value in rgb)
+    return build_packet([0x33, 0x05, 0x0D, red, green, blue])
+
+
 POWER_ON_PACKET = build_packet([0x33, 0x01, 0x01])
 POWER_OFF_PACKET = build_packet([0x33, 0x01, 0x00])
 KEEPALIVE_PACKET = build_packet([0xAA, 0x01])
+GET_BRIGHTNESS_PACKET = build_packet([0xAA, 0x04])
 GET_COLOR_MODE_PACKET = build_packet([0xAA, 0x05])
-GRADIENT_OFF_PACKET = build_packet([0x33, 0xA3, 0x00])
+GRADIENT_OFF_PACKET = build_packet([0x33, 0x14, 0x00])
 
 
 def perimeter_zones(
@@ -1161,9 +1180,12 @@ class BleBridge:
         self.ready = threading.Event()
         self.stop_requested = threading.Event()
         self.client: Any = None
+        self.bulb_client: Any = None
         self.known_devices: dict[str, Any] = {}
         self.connected_address: str | None = None
+        self.bulb_connected_address: str | None = None
         self._write_lock: asyncio.Lock | None = None
+        self._bulb_write_lock: asyncio.Lock | None = None
         self._color_event: asyncio.Event | None = None
         self._notification_queue: asyncio.Queue[bytes] | None = None
         self._streaming_enabled = threading.Event()
@@ -1178,6 +1200,8 @@ class BleBridge:
         self.ack_count = 0
         self.last_ack = b""
         self.last_ack_at = 0.0
+        self.bulb_write_count = 0
+        self.bulb_last_write_at = 0.0
         self.thread.start()
         self.ready.wait(timeout=5)
 
@@ -1185,6 +1209,7 @@ class BleBridge:
         self.loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self.loop)
         self._write_lock = asyncio.Lock()
+        self._bulb_write_lock = asyncio.Lock()
         self._color_event = asyncio.Event()
         self._notification_queue = asyncio.Queue()
         self._background_tasks = [
@@ -1202,7 +1227,7 @@ class BleBridge:
                 self.loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
             self.loop.close()
 
-    def _schedule(self, coroutine: Any) -> Any:
+    def _schedule(self, coroutine: Any, error_kind: str = "error") -> Any:
         if not self.loop:
             coroutine.close()
             raise RuntimeError("Bluetooth worker did not start")
@@ -1214,7 +1239,7 @@ class BleBridge:
             except asyncio.CancelledError:
                 pass
             except Exception as exc:  # pragma: no cover - hardware path
-                self.events.put(("error", str(exc)))
+                self.events.put((error_kind, str(exc)))
 
         future.add_done_callback(report_failure)
         return future
@@ -1235,6 +1260,7 @@ class BleBridge:
             ) from exc
 
         devices: list[tuple[str, str]] = []
+        bulb_devices: list[tuple[str, str]] = []
         self.known_devices.clear()
         entries = discovered.values() if isinstance(discovered, dict) else discovered
         for entry in entries:
@@ -1246,22 +1272,33 @@ class BleBridge:
                 name = getattr(device, "name", None)
             name = name or "Unnamed BLE device"
             address = str(getattr(device, "address", ""))
-            if "H6199" not in name.upper() and "GOVEE" not in name.upper():
+            normalized_name = name.upper()
+            if "H6199" not in normalized_name and "H6001" not in normalized_name:
                 continue
             if not address:
                 continue
             self.known_devices[address] = device
-            devices.append((name, address))
+            if "H6199" in normalized_name:
+                devices.append((name, address))
+            elif "H6001" in normalized_name:
+                bulb_devices.append((name, address))
 
-        devices.sort(key=lambda item: ("H6199" not in item[0].upper(), item[0]))
+        devices.sort(key=lambda item: item[0])
+        bulb_devices.sort(key=lambda item: item[0])
         self.events.put(("devices", devices))
-        if devices:
-            self.events.put(("status", f"Found {len(devices)} Govee device(s)"))
+        self.events.put(("bulb_devices", bulb_devices))
+        if devices or bulb_devices:
+            parts = []
+            if devices:
+                parts.append(f"{len(devices)} H6199 controller(s)")
+            if bulb_devices:
+                parts.append(f"{len(bulb_devices)} H6001 bulb(s)")
+            self.events.put(("status", f"Found {' and '.join(parts)}"))
         else:
             self.events.put(
                 (
                     "status",
-                    "No H6199 found. Keep it powered, close Govee Home, and remain within Bluetooth range.",
+                    "No compatible H6199 or H6001 found. Keep devices powered, close Govee Home, and remain within Bluetooth range.",
                 )
             )
 
@@ -1323,6 +1360,133 @@ class BleBridge:
         self.events.put(("connected", False, ""))
         self.events.put(("status", "H6199 disconnected"))
 
+    def connect_bulb(self, address: str) -> None:
+        self._schedule(self._connect_bulb(address), "bulb_error")
+
+    async def _connect_bulb(self, address: str) -> None:
+        if BleakClient is None:
+            raise RuntimeError("Bluetooth support is missing from this build")
+        if self.bulb_client:
+            await self._disconnect_bulb()
+        target = self.known_devices.get(address, address)
+        self.events.put(("bulb_status", f"Connecting to H6001 at {address}..."))
+        winrt_options: dict[str, str] = {}
+        details = getattr(target, "details", None)
+        args = getattr(details, "adv", None) or getattr(details, "scan", None)
+        address_type = getattr(getattr(args, "bluetooth_address_type", None), "name", "").lower()
+        if address_type in {"public", "random"}:
+            winrt_options["address_type"] = address_type
+        self.bulb_client = BleakClient(
+            target,
+            disconnected_callback=self._on_bulb_disconnect,
+            winrt=winrt_options,
+        )
+        try:
+            await self.bulb_client.connect(timeout=12.0)
+            characteristic = self.bulb_client.services.get_characteristic(WRITE_UUID)
+            if characteristic is None:
+                raise RuntimeError("Connected, but the H6001 control characteristic was not found")
+            response_characteristic = self.bulb_client.services.get_characteristic(RESPONSE_UUID)
+            if response_characteristic is not None:
+                await self.bulb_client.start_notify(RESPONSE_UUID, self._on_bulb_notification)
+            await self._write_bulb(KEEPALIVE_PACKET)
+            await asyncio.sleep(0.05)
+            await self._write_bulb(GET_BRIGHTNESS_PACKET)
+        except Exception:
+            client = self.bulb_client
+            self.bulb_client = None
+            if client:
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass
+            raise
+        self.bulb_connected_address = address
+        self._background_tasks.append(asyncio.create_task(self._bulb_keepalive_loop(self.bulb_client)))
+        self.events.put(("bulb_connected", True, address))
+        self.events.put(("bulb_status", "H6001 bulb connected over Bluetooth"))
+
+    def _on_bulb_disconnect(self, _client: Any) -> None:
+        self.bulb_connected_address = None
+        self.events.put(("bulb_connected", False, ""))
+        self.events.put(("bulb_status", "H6001 bulb disconnected"))
+
+    def _on_bulb_notification(self, _sender: Any, data: bytearray) -> None:
+        payload = bytes(data)
+        if len(payload) >= 3 and payload[:2] == bytes((0xAA, 0x01)):
+            self.events.put(("bulb_power_state", bool(payload[2])))
+        elif len(payload) >= 3 and payload[:2] == bytes((0xAA, 0x04)):
+            raw = max(0, min(100, int(payload[2])))
+            self.events.put(("bulb_brightness_state", raw, raw))
+
+    def disconnect_bulb(self) -> None:
+        self._schedule(self._disconnect_bulb(), "bulb_error")
+
+    async def _disconnect_bulb(self) -> None:
+        client = self.bulb_client
+        self.bulb_client = None
+        self.bulb_connected_address = None
+        if client:
+            try:
+                await client.disconnect()
+            finally:
+                self.events.put(("bulb_connected", False, ""))
+
+    async def _write_bulb(self, packet: bytes, response: bool = False) -> None:
+        if not self.bulb_client or not getattr(self.bulb_client, "is_connected", False):
+            raise RuntimeError("H6001 bulb disconnected before the Bluetooth write completed")
+        assert self._bulb_write_lock is not None
+        async with self._bulb_write_lock:
+            await self.bulb_client.write_gatt_char(WRITE_UUID, packet, response=response)
+            self.bulb_write_count += 1
+            self.bulb_last_write_at = time.time()
+
+    async def _bulb_keepalive_loop(self, client: Any) -> None:
+        while self.bulb_client is client and getattr(client, "is_connected", False):
+            await asyncio.sleep(3.5)
+            if self.bulb_client is not client:
+                return
+            try:
+                await self._write_bulb(KEEPALIVE_PACKET)
+            except Exception as exc:  # pragma: no cover - hardware path
+                self.events.put(("bulb_status", f"H6001 keepalive failed: {exc}"))
+                return
+
+    def bulb_power(self, enabled: bool) -> Any:
+        return self._schedule(
+            self._write_bulb(POWER_ON_PACKET if enabled else POWER_OFF_PACKET),
+            "bulb_error",
+        )
+
+    def bulb_set_brightness(self, percent: int) -> Any:
+        return self._schedule(self._set_bulb_brightness(percent), "bulb_error")
+
+    async def _set_bulb_brightness(self, percent: int) -> None:
+        packet = h6001_brightness_packet(percent)
+        await self._write_bulb(packet)
+        await asyncio.sleep(0.25)
+        await self._write_bulb(GET_BRIGHTNESS_PACKET)
+
+    def bulb_set_color(self, rgb: RGB) -> Any:
+        return self._schedule(self._set_bulb_color(rgb), "bulb_error")
+
+    async def _set_bulb_color(self, rgb: RGB) -> None:
+        await self._write_bulb(POWER_ON_PACKET)
+        await asyncio.sleep(0.05)
+        await self._write_bulb(h6001_color_packet(rgb))
+
+    def bulb_transport_snapshot(self) -> dict[str, Any]:
+        return {
+            "writes": self.bulb_write_count,
+            "lastWriteAt": self.bulb_last_write_at,
+            "healthy": bool(
+                self.bulb_client
+                and getattr(self.bulb_client, "is_connected", False)
+                and self.bulb_last_write_at > 0
+                and (time.time() - self.bulb_last_write_at) < 30.0
+            ),
+        }
+
     def _on_notification(self, _sender: Any, data: bytearray) -> None:
         if self.loop and self._notification_queue:
             payload = bytes(data)
@@ -1369,6 +1533,21 @@ class BleBridge:
                 self.last_ack = response
                 self.last_ack_at = time.time()
                 return response
+
+    async def _write_without_notification(self, packet: bytes) -> None:
+        """Write a command that completes at GATT level but emits no app notification."""
+        if not self.client or not getattr(self.client, "is_connected", False):
+            raise RuntimeError("H6199 disconnected before the Bluetooth write completed")
+        assert self._write_lock is not None
+        assert self._notification_queue is not None
+        async with self._write_lock:
+            while not self._notification_queue.empty():
+                try:
+                    self._notification_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+            await self.client.write_gatt_char(WRITE_UUID, packet, response=True)
+            self.write_count += 1
 
     def transport_snapshot(self) -> dict[str, Any]:
         return {
@@ -1465,12 +1644,13 @@ class BleBridge:
             rgb, brightness = held
             try:
                 if refreshes % 16 == 0:
-                    await self._write(GRADIENT_OFF_PACKET)
+                    await self._write_without_notification(GRADIENT_OFF_PACKET)
                     await asyncio.sleep(0.035)
                     if brightness is not None:
                         await self._write(brightness_packet(brightness))
                         await asyncio.sleep(0.035)
                 await self._write(static_color_packet(rgb))
+                await self._write(KEEPALIVE_PACKET)
                 refreshes += 1
             except Exception as exc:  # pragma: no cover - hardware path
                 self.events.put(("status", f"Solid color hold failed: {exc}"))
@@ -1512,7 +1692,7 @@ class BleBridge:
         return self._schedule(self._write(POWER_ON_PACKET if enabled else POWER_OFF_PACKET))
 
     def disable_gradient(self) -> Any:
-        return self._schedule(self._write(GRADIENT_OFF_PACKET))
+        return self._schedule(self._write_without_notification(GRADIENT_OFF_PACKET))
 
     def set_brightness(self, percent: int) -> Any:
         return self._schedule(self._set_brightness(percent))
@@ -1543,7 +1723,7 @@ class BleBridge:
             self._color_event.clear()
         await self._write(POWER_ON_PACKET)
         await asyncio.sleep(0.06)
-        await self._write(GRADIENT_OFF_PACKET)
+        await self._write_without_notification(GRADIENT_OFF_PACKET)
         await asyncio.sleep(0.06)
         await self._write(static_color_packet((0, 0, 0)))
         await asyncio.sleep(0.08)
@@ -1585,15 +1765,15 @@ class BleBridge:
             self._color_event.clear()
         await self._write(POWER_ON_PACKET)
         await asyncio.sleep(0.07)
-        await self._write(GRADIENT_OFF_PACKET)
+        await self._write_without_notification(GRADIENT_OFF_PACKET)
         await asyncio.sleep(0.07)
         if brightness is not None:
             await self._write(brightness_packet(brightness))
             await asyncio.sleep(0.07)
         all_segments = static_color_packet(rgb)
         await self._write(all_segments)
-        await asyncio.sleep(0.11)
-        await self._write(all_segments)
+        await asyncio.sleep(0.07)
+        await self._write(KEEPALIVE_PACKET)
         self._last_sent = [rgb] * SEGMENT_COUNT
         self._held_solid = (rgb, brightness)
         self._solid_hold_enabled.set()
@@ -1602,7 +1782,11 @@ class BleBridge:
         if not self.loop:
             return
         try:
-            future = asyncio.run_coroutine_threadsafe(self._disconnect(), self.loop)
+            async def disconnect_all() -> None:
+                await self._disconnect()
+                await self._disconnect_bulb()
+
+            future = asyncio.run_coroutine_threadsafe(disconnect_all(), self.loop)
             future.result(timeout=3)
         except Exception:
             pass
@@ -1869,9 +2053,16 @@ class CaptureWorker:
 def self_test() -> None:
     assert len(KEEPALIVE_PACKET) == 20
     assert KEEPALIVE_PACKET.hex() == "aa010000000000000000000000000000000000ab"
-    assert GRADIENT_OFF_PACKET.hex() == "33a3000000000000000000000000000000000090"
+    assert GRADIENT_OFF_PACKET.hex() == "3314000000000000000000000000000000000027"
+    assert h6001_brightness_packet(100).hex() == "3304640000000000000000000000000000000053"
+    assert h6001_brightness_packet(50)[2] == 50
+    assert h6001_color_packet((0, 128, 255))[2:6] == bytes((0x0D, 0, 128, 255))
+    assert h6001_color_packet((255, 64, 1)).hex() == "33050dff40010000000000000000000000000085"
+    assert h6199_wire_rgb((255, 129, 66)) == (255, 129, 66)
     red_all = segment_color_packet((255, 0, 0), range(SEGMENT_COUNT))
     assert red_all[:7] == bytes((0x33, 0x05, 0x15, 0x01, 0xFF, 0x00, 0x00))
+    orange_all = segment_color_packet((255, 129, 66), range(SEGMENT_COUNT))
+    assert orange_all[4:7] == bytes((255, 129, 66))
     assert red_all[12:14] == bytes((0xFF, 0x7F))
     assert xor_checksum(red_all) == 0
     red_one = segment_color_packet((255, 0, 0), [0])

@@ -6,6 +6,8 @@ H6199 Studio contains an independent implementation of the H6199 transport and s
 - [Obi2000/Govee-H6199-Reverse-Engineering](https://github.com/Obi2000/Govee-H6199-Reverse-Engineering), which credits BeauJBurroughs, egold555, Freemanium, ddxtanx, and others for the underlying findings.
 - [NecroKote/hass-govee-h6199](https://github.com/NecroKote/hass-govee-h6199), used as an additional behavioral reference.
 - [NecroKote/pygovee-h6199-ble](https://github.com/NecroKote/pygovee-h6199-ble), used as an additional reference for H6199 BLE communication and licensed under the MIT License by Mikalai Kukhta and contributors.
+- [egold555/Govee-Reverse-Engineering — H6001](https://github.com/egold555/Govee-Reverse-Engineering/blob/master/Products/H6001.md), used as an interoperability reference for the bulb's standard Govee command set.
+- [chvolkmann/govee_btled](https://github.com/chvolkmann/govee_btled), used as an H6001 reference for the control characteristic and power, brightness, and manual RGB packet fields.
 
 The first two repositories did not display an explicit software license when this notice was prepared. Their factual protocol observations were used as interoperability references; their prose and source code are not redistributed here.
 

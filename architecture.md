@@ -1,10 +1,10 @@
-# H6199 Studio 1.3.4 architecture and BLE protocol notes
+# H6199 Studio 1.4.4 architecture and BLE protocol notes
 
-This document records how H6199 Studio is structured, how screen colors reach the LEDs, and how the H6199 Bluetooth protocol was identified on the physical controller. It is intentionally more detailed than the user-facing README so the project can be maintained or rebuilt without repeating the hardware investigation.
+This document records how H6199 Studio is structured, how screen colors reach the LEDs, and how its H6199 and H6001 Bluetooth paths work. It is intentionally more detailed than the user-facing README so the project can be maintained or rebuilt without repeating the hardware investigation.
 
 ## 1. System overview
 
-H6199 Studio is a local Windows application for a Govee Envisual TV LED Backlight with Camera (H6199). The camera is not required by this application. Windows captures the selected monitor, the service converts screen colors into 15 mapped RGB values, and the service sends those values directly to the controller over Bluetooth Low Energy.
+H6199 Studio is a local Windows application for a Govee Envisual TV LED Backlight with Camera (H6199), with an optional independent control surface for a Govee H6001 Bluetooth bulb. The camera is not required by this application. Windows captures the selected monitor, the service converts screen colors into 15 mapped RGB values, and the service sends those values directly to the H6199 over Bluetooth Low Energy. The H6001 does not receive the high-rate screen stream; it has separate power, brightness, and solid RGB controls so it does not add traffic to the latency-sensitive H6199 path.
 
 ```text
 Windows display
@@ -20,6 +20,11 @@ BleBridge (Bleak / WinRT)
     │  20-byte H6199 frames + notification acknowledgements
     ▼
 Govee H6199 controller ── LED strip wrapped around the monitor
+
+Browser accessory controls
+    │  independent power / brightness / RGB commands
+    ▼
+BleBridge (second Bleak client) ── Govee H6001 bulb
 ```
 
 The browser is only the control surface. It talks to a loopback HTTP service at `127.0.0.1`; it does not communicate with the controller directly and no screen pixels or lighting data are sent to a cloud service.
@@ -42,9 +47,10 @@ At runtime, `StudioState` creates one `CaptureWorker` thread and one `BleBridge`
 
 1. `H6199Studio.exe` starts the loopback service and opens the default browser. If a service is already listening, launching the executable simply reopens the existing page.
 2. `StudioState` enumerates Windows monitors, loads `%APPDATA%\\H6199ScreenSync\\web-settings.json`, creates the capture worker and BLE bridge, then starts an automatic BLE scan.
-3. The browser calls `GET /api/state` with `cache: no-store`. The state response includes connection, power, mode, capture backend/FPS, monitor metadata, settings, delivery status, activity, and transport acknowledgement health.
+3. The browser calls `GET /api/state` with `cache: no-store`. The state response includes separate H6199 and H6001 connection/power state, capture backend/FPS, monitor metadata, settings, delivery status, activity, and transport health.
 4. Mutating requests use `POST` and include the per-process `X-H6199-Token` returned in state. Important routes are:
    - `/api/scan`, `/api/connect`, `/api/disconnect`
+   - `/api/bulb/connect`, `/api/bulb/disconnect`, `/api/bulb/power`, `/api/bulb/brightness`, `/api/bulb/color`
    - `/api/power`, `/api/brightness`, `/api/solid`
    - `/api/preview/start`, `/api/screen/start`, `/api/capture/stop`
    - `/api/settings`, `/api/test-segment`, `/api/shutdown`
@@ -93,6 +99,8 @@ Guided mapping automates that loop:
 
 ## 5. BLE connection architecture
 
+### H6199 controller
+
 The application uses `bleak` with the Windows WinRT backend. The actual H6199 GATT identifiers found on the controller are:
 
 ```text
@@ -109,7 +117,20 @@ On connect, `BleBridge`:
 4. Sends the keepalive frame as a connection test.
 5. Runs a keepalive task approximately every 1.8 seconds while connected.
 
-All writes use `response=True`. Before each write, the bridge drains stale notifications, writes the frame under an asyncio lock, and waits up to 1.2 seconds for a notification whose first two bytes match the first two bytes of the command. Matching responses increment the acknowledgement counter and update the UI's BLE ACK health indicator. An acknowledgement proves transport acceptance, not necessarily visible LED output; the firmware can acknowledge a command while remaining in a mode that ignores its visual effect.
+All writes use `response=True`. Before each write, the bridge drains stale notifications and writes the frame under an asyncio lock. Most commands then wait up to 1.2 seconds for a notification whose first two bytes match the command; matching responses increment the acknowledgement counter and update the UI's BLE ACK health indicator. The verified `33 14 00` gradient command is the exception: it completes successfully at GATT level but emits no application notification, so the bridge does not wait for one. An acknowledgement proves transport acceptance, not necessarily visible LED output; the firmware can acknowledge a command while remaining in a mode that ignores its visual effect.
+
+### H6001 bulb
+
+The H6001 advertises as `Govee_H6001_*` and exposes the same write and notification characteristic UUIDs. `BleBridge` owns a second Bleak client and a separate asyncio write lock, so bulb commands cannot replace or corrupt H6199 connection state. H6001 writes use the standard 20-byte Govee frame with `response=False`:
+
+| Purpose | Payload prefix / fields |
+| --- | --- |
+| Power | `33 01 01` or `33 01 00` |
+| Brightness | `33 04 percent`, using the literal `0..100` percentage |
+| Manual RGB | `33 05 0D R G B` |
+| State query / keepalive | `AA 01` |
+
+The bulb subscribes to notifications before its initial state queries. An `AA 01` notification updates the UI's power indicator. Each brightness write is followed by an `AA 04` query that reads back the applied percentage and reports it beside the slider. Direct hardware tracing established that this H6001 revision expects a literal `0..100` byte and reports color mode `0x0D`; the older `0..255` brightness scale and `0x02` color mode are acknowledged but ignored once their values fall outside this revision's accepted form. The power query repeats every 3.5 seconds because the tested H6001 otherwise closes an idle connection after roughly eight seconds. The app records successful GATT writes as bulb transport health; unlike the H6199 path, it does not claim an application-level acknowledgement for write-only H6001 commands.
 
 ## 6. H6199 frame format
 
@@ -130,10 +151,12 @@ The packet builder verifies the payload limit and calculates the checksum for ev
 | Read color mode | `AA 05` | The response's third byte reports the active mode; used to verify static mode. |
 | Power | `33 01 01` or `33 01 00` | On/off command. |
 | Brightness | `33 04 raw` | `raw = 0` at 0%; otherwise `round(20 + 234 * percent / 100)`. |
-| Disable gradient | `33 A3 00` | Clears the controller's gradient/video behavior before static or streaming output. |
-| Static color | `33 05 15 01 R G B 00 00 00 00 00 FF 7F` | Verified whole-strip static fill on this firmware. |
+| Disable gradient | `33 14 00` | Clears gradient behavior before static output; verified directly on this H6199. |
+| Static color | `33 05 15 01 R G B 00 00 00 00 00 FF 7F` | Verified whole-strip static fill in standard RGB order on this hardware. |
 | Tested selector color | Same `0x15` prefix with changed final bytes | Live tests found selectors S01-S11 usable after a following commit write; S12-S15 did not illuminate. The final bytes are treated as firmware-specific selectors, not a universally verified 15-bit mask. |
 | Documented legacy segments | `33 05 0B R G B LL RR` | Correct layout from the public notes. It is acknowledged but visually ignored by this controller revision; the source page says its packets were tested on H6127. |
+
+H6199 `0x15` color packets use the same standard RGB order as the UI and capture pipeline. Direct isolation testing showed that the previously used `33 A3 00` preamble—not the RGB field order—caused misleading physical colors. The working sequence uses `33 14 00`, sends RGB unchanged, and follows the color frame with `AA 01` so the queued selector is committed immediately.
 
 The segment mask is split into two bytes:
 
@@ -190,6 +213,8 @@ The implementation therefore uses:
 
 The UI labels S12-S15 as fallback source zones rather than pretending that four independent physical outputs exist.
 
+The Solid Color selector deliberately uses twelve full-saturation hue sectors plus a white center. Live use showed that low-saturation mixtures from the interior of a continuous HSV wheel were not rendered predictably by this strip/controller combination, while saturated edge colors were stable. The hex field remains available for deliberate raw RGB testing, but the primary selector only offers the repeatable palette.
+
 ### Segment masks versus physical RGBIC pixels
 
 The public notes describe a 15-bit segment mask, not an LED-indexed or IC-indexed color stream. The referenced `H6199.md` page lists "15 segments" and its `0x0B` packet contains one RGB value plus two mask bytes; it does not contain an individual LED number or a sequence of per-LED RGB values. That page also cautions that part of its material was tested on an H6127, so it is useful protocol evidence but not proof of every H6199 firmware behavior.
@@ -204,14 +229,14 @@ Solid mode is intentionally conservative:
 2. Power on.
 3. Disable gradient mode.
 4. Apply optional brightness.
-5. Send the same `0x15` all-segment static frame twice.
-6. Refresh periodically while the solid hold is active.
+5. Send one `0x15` all-segment static frame in standard RGB order.
+6. Commit it with `AA 01`, then refresh and commit periodically while solid hold is active.
 
 Screen Sync instead keeps a latest-color frame in the BLE bridge, so slow GATT writes coalesce to the newest screen state rather than creating a stale queue. Direct segments are updated only when their RGB changed. The fallback area uses the adaptive threshold/timer described above, and each completed batch is committed with one keepalive. This limits BLE traffic, removes the brightness-latch flicker, and prevents the final color write from remaining queued.
 
 ## 9. Persistence and packaging
 
-The web service stores monitor selection, mapping, quality profile, capture resolution, sampling mode, highlight response, shadow influence, linear-light precision, Gaussian edge weighting, black-bar detection, adaptive smoothing, FPS, palette size, wedge geometry, black handling, quantization, gamma/RGB correction, all 15 zone-calibration records, brightness, solid color, and preferred device address in:
+The web service stores monitor selection, mapping, quality profile, capture resolution, sampling mode, highlight response, shadow influence, linear-light precision, Gaussian edge weighting, black-bar detection, adaptive smoothing, FPS, palette size, wedge geometry, black handling, quantization, gamma/RGB correction, all 15 zone-calibration records, H6199 brightness/color/address, and H6001 brightness/color/address in:
 
 ```text
 %APPDATA%\\H6199ScreenSync\\web-settings.json
@@ -229,8 +254,9 @@ The project has been checked at several layers:
 - A frontend contract test verifies that every statically referenced DOM control exists and that the advanced panel contains its required controls.
 - A packaged executable self-test completes successfully.
 - The live service has been verified to reconnect to the H6199 and run Screen Sync while reporting capture FPS and the configured wedge parameters.
+- The live service has been verified to discover and hold simultaneous connections to the physical H6199 and H6001. The H6001 state-query keepalive remained healthy and a power-on command completed without dropping either link.
 - Final visible LED placement still requires physical confirmation because BLE acknowledgements do not prove optical application; the S01-S11 boundary recorded here was established visually.
 
 ## 11. External reference and limits
 
-The initial packet shape and H6199 identifiers were cross-checked against [egold555/Govee-Reverse-Engineering `H6199.md`](https://github.com/egold555/Govee-Reverse-Engineering/blob/master/Products/H6199.md) and the H6199-specific notes at [Obi2000/Govee-H6199-Reverse-Engineering](https://github.com/Obi2000/Govee-H6199-Reverse-Engineering). The final behavior documented here is based on live tests against this specific H6199 controller revision, not only on the public notes. Other H6199 firmware revisions may acknowledge the same frames while applying segment masks or modes differently.
+The initial packet shape and H6199 identifiers were cross-checked against [egold555/Govee-Reverse-Engineering `H6199.md`](https://github.com/egold555/Govee-Reverse-Engineering/blob/master/Products/H6199.md) and the H6199-specific notes at [Obi2000/Govee-H6199-Reverse-Engineering](https://github.com/Obi2000/Govee-H6199-Reverse-Engineering). H6001 power, brightness, manual RGB, and characteristic behavior were cross-checked against [egold555's H6001 notes](https://github.com/egold555/Govee-Reverse-Engineering/blob/master/Products/H6001.md) and [chvolkmann/govee_btled](https://github.com/chvolkmann/govee_btled). The final behavior documented here is based on live tests against these specific physical devices, not only on public notes. Other firmware revisions may behave differently.

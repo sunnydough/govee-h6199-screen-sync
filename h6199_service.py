@@ -20,7 +20,7 @@ from typing import Any
 
 
 APP_NAME = "H6199 Studio"
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.4.4"
 DEFAULT_PORT = 8765
 
 
@@ -104,6 +104,10 @@ def default_settings() -> dict[str, Any]:
         "solidColor": "#FFD400",
         "preferredAddress": "",
         "autoConnect": True,
+        "bulbPreferredAddress": "",
+        "bulbAutoConnect": True,
+        "bulbBrightness": 100,
+        "bulbColor": "#FFD400",
     }
 
 
@@ -116,11 +120,20 @@ class StudioState:
         self.settings = self._load_settings()
         self.token = secrets.token_urlsafe(24)
         self.devices: list[tuple[str, str]] = []
+        self.bulb_devices: list[tuple[str, str]] = []
         self.connected = False
         self.connecting = False
         self.connected_address = ""
         self.power_on = False
-        self.status = "Ready — scan for your H6199"
+        self.bulb_connected = False
+        self.bulb_connecting = False
+        self.bulb_connected_address = ""
+        self.bulb_power_on = False
+        self.bulb_brightness = self.settings["bulbBrightness"]
+        self.bulb_brightness_raw = 0
+        self.bulb_brightness_known = False
+        self.bulb_status = "Ready — scan for the H6001 bulb"
+        self.status = "Ready — scan for your Govee lights"
         self.mode = "idle"
         self.delivery_status = "idle"
         self.delivery_message = "Ready to send a color"
@@ -212,6 +225,13 @@ class StudioState:
             int(color[1:], 16)
         except ValueError:
             color = "#FFD400"
+        bulb_color = str(base.get("bulbColor", "#FFD400")).upper()
+        if len(bulb_color) != 7 or not bulb_color.startswith("#"):
+            bulb_color = "#FFD400"
+        try:
+            int(bulb_color[1:], 16)
+        except ValueError:
+            bulb_color = "#FFD400"
         sample_mode = str(base.get("sampleMode", "ambient")).lower()
         if sample_mode == "trimmed":
             sample_mode = "perceptual"
@@ -258,6 +278,10 @@ class StudioState:
             "solidColor": color,
             "preferredAddress": str(base.get("preferredAddress", "")),
             "autoConnect": bool(base.get("autoConnect", True)),
+            "bulbPreferredAddress": str(base.get("bulbPreferredAddress", "")),
+            "bulbAutoConnect": bool(base.get("bulbAutoConnect", True)),
+            "bulbBrightness": max(1, min(100, int(base.get("bulbBrightness", 100)))),
+            "bulbColor": bulb_color,
         }
 
     def save_settings(self) -> None:
@@ -334,6 +358,22 @@ class StudioState:
             if color:
                 self.delivery_color = color
 
+    def _maybe_auto_connect_bulb(self) -> None:
+        """Start the accessory link after any automatic H6199 connection settles."""
+        with self.lock:
+            if (
+                not self.bulb_devices
+                or not self.settings["bulbAutoConnect"]
+                or self.bulb_connected
+                or self.bulb_connecting
+                or self.connecting
+            ):
+                return
+            preferred = self.settings["bulbPreferredAddress"]
+            available = {address for _name, address in self.bulb_devices}
+            address = preferred if preferred in available else self.bulb_devices[0][1]
+        self.connect_bulb(address, automatic=True)
+
     def _event_loop(self) -> None:
         while not self.stopping.is_set():
             try:
@@ -347,15 +387,26 @@ class StudioState:
                 with self.lock:
                     self.connecting = False
                 self.set_status(str(event[1]))
+                self._maybe_auto_connect_bulb()
+            elif kind == "bulb_error":
+                with self.lock:
+                    self.bulb_connecting = False
+                    self.bulb_status = str(event[1])
+                self.set_status(str(event[1]))
             elif kind == "devices":
                 with self.lock:
                     self.devices = list(event[1])
-                self.log(f"Found {len(self.devices)} compatible Govee device(s)")
+                self.log(f"Found {len(self.devices)} compatible H6199 controller(s)")
                 if self.devices and self.settings["autoConnect"] and not self.connected and not self.connecting:
                     preferred = self.settings["preferredAddress"]
                     available = {address for _name, address in self.devices}
                     address = preferred if preferred in available else self.devices[0][1]
                     self.connect(address, automatic=True)
+            elif kind == "bulb_devices":
+                with self.lock:
+                    self.bulb_devices = list(event[1])
+                self.log(f"Found {len(self.bulb_devices)} compatible H6001 bulb(s)")
+                self._maybe_auto_connect_bulb()
             elif kind == "connected":
                 with self.lock:
                     self.connected = bool(event[1])
@@ -368,6 +419,31 @@ class StudioState:
                         self.settings["autoConnect"] = True
                         self.save_settings()
                 self.log("Bluetooth connected" if self.connected else "Bluetooth disconnected")
+                self._maybe_auto_connect_bulb()
+            elif kind == "bulb_connected":
+                with self.lock:
+                    self.bulb_connected = bool(event[1])
+                    self.bulb_connecting = False
+                    self.bulb_connected_address = str(event[2]) if self.bulb_connected else ""
+                    if not self.bulb_connected:
+                        self.bulb_power_on = False
+                    else:
+                        self.settings["bulbPreferredAddress"] = self.bulb_connected_address
+                        self.settings["bulbAutoConnect"] = True
+                        self.save_settings()
+                self.log("H6001 bulb connected" if self.bulb_connected else "H6001 bulb disconnected")
+            elif kind == "bulb_status":
+                with self.lock:
+                    self.bulb_status = str(event[1])
+                self.set_status(str(event[1]))
+            elif kind == "bulb_power_state":
+                with self.lock:
+                    self.bulb_power_on = bool(event[1])
+            elif kind == "bulb_brightness_state":
+                with self.lock:
+                    self.bulb_brightness = int(event[1])
+                    self.bulb_brightness_raw = int(event[2])
+                    self.bulb_brightness_known = True
             elif kind == "capture_fps":
                 with self.lock:
                     self.capture_fps = float(event[1])
@@ -441,8 +517,73 @@ class StudioState:
             self.live_fallback_color = self._rgb_hex(fallback)
 
     def scan(self) -> None:
-        self.set_status("Scanning for H6199 over Bluetooth…")
+        self.set_status("Scanning for H6199 and H6001 over Bluetooth…")
         self.bridge.scan()
+
+    def connect_bulb(self, address: str, automatic: bool = False) -> None:
+        address = address.strip()
+        if not address:
+            raise ValueError("Scan for the H6001 bulb before connecting")
+        with self.lock:
+            if self.bulb_connected and self.bulb_connected_address == address:
+                return
+            self.bulb_connecting = True
+            self.settings["bulbPreferredAddress"] = address
+            self.settings["bulbAutoConnect"] = True
+            self.save_settings()
+        message = "Connecting to H6001 automatically..." if automatic else "Connecting to H6001 bulb..."
+        with self.lock:
+            self.bulb_status = message
+        self.set_status(message)
+        self.bridge.connect_bulb(address)
+
+    def disconnect_bulb(self) -> None:
+        with self.lock:
+            self.bulb_connecting = False
+            self.bulb_connected = False
+            self.bulb_connected_address = ""
+            self.bulb_power_on = False
+            self.bulb_status = "Disconnecting from H6001 bulb..."
+        self.set_status("Disconnecting from H6001 bulb...")
+        self.bridge.disconnect_bulb()
+
+    def require_bulb_connection(self) -> None:
+        with self.lock:
+            if self.bulb_connecting:
+                raise RuntimeError("H6001 bulb is still connecting. Try again in a moment.")
+            if not self.bulb_connected:
+                raise RuntimeError("H6001 bulb is offline. Scan and connect before sending commands.")
+
+    def bulb_power(self, enabled: bool) -> None:
+        self.require_bulb_connection()
+        self.bridge.bulb_power(enabled).result(timeout=3)
+        with self.lock:
+            self.bulb_power_on = enabled
+            self.bulb_status = "Bulb power on" if enabled else "Bulb power off"
+        self.set_status("H6001 bulb powered on" if enabled else "H6001 bulb powered off")
+
+    def set_bulb_brightness(self, value: int) -> None:
+        self.require_bulb_connection()
+        value = max(1, min(100, int(value)))
+        self.bridge.bulb_set_brightness(value).result(timeout=3)
+        with self.lock:
+            self.settings["bulbBrightness"] = value
+            self.bulb_brightness = value
+            self.bulb_status = f"Brightness set to {value}%"
+            self.save_settings()
+        self.set_status(f"H6001 bulb brightness set to {value}%")
+
+    def set_bulb_color(self, color: str) -> None:
+        self.require_bulb_connection()
+        rgb = self.parse_color(color)
+        normalized = "#" + color.lstrip("#").upper()
+        self.bridge.bulb_set_color(rgb).result(timeout=3)
+        with self.lock:
+            self.settings["bulbColor"] = normalized
+            self.bulb_power_on = True
+            self.bulb_status = f"Holding {normalized}"
+            self.save_settings()
+        self.set_status(f"H6001 bulb set to {normalized}")
 
     def connect(self, address: str, automatic: bool = False) -> None:
         address = address.strip()
@@ -606,6 +747,20 @@ class StudioState:
                 "captureError": self.capture_error,
                 "previewAvailable": self.preview_jpeg is not None,
                 "devices": [{"name": name, "address": address} for name, address in self.devices],
+                "bulb": {
+                    "devices": [
+                        {"name": name, "address": address} for name, address in self.bulb_devices
+                    ],
+                    "connected": self.bulb_connected,
+                    "connecting": self.bulb_connecting,
+                    "connectedAddress": self.bulb_connected_address,
+                    "powerOn": self.bulb_power_on,
+                    "brightness": self.bulb_brightness,
+                    "brightnessRaw": self.bulb_brightness_raw,
+                    "brightnessKnown": self.bulb_brightness_known,
+                    "status": self.bulb_status,
+                    "transport": self.bridge.bulb_transport_snapshot(),
+                },
                 "monitors": [
                     {"index": index, "label": item.label, "width": item.width, "height": item.height}
                     for index, item in enumerate(self.monitors)
@@ -737,6 +892,16 @@ class StudioHandler(BaseHTTPRequestHandler):
                 state.connect(str(body.get("address", "")))
             elif self.path == "/api/disconnect":
                 state.disconnect()
+            elif self.path == "/api/bulb/connect":
+                state.connect_bulb(str(body.get("address", "")))
+            elif self.path == "/api/bulb/disconnect":
+                state.disconnect_bulb()
+            elif self.path == "/api/bulb/power":
+                state.bulb_power(bool(body.get("on", False)))
+            elif self.path == "/api/bulb/brightness":
+                state.set_bulb_brightness(int(body.get("value", 100)))
+            elif self.path == "/api/bulb/color":
+                state.set_bulb_color(str(body.get("color", "")))
             elif self.path == "/api/preview/start":
                 state.preview()
             elif self.path == "/api/screen/start":
@@ -805,6 +970,8 @@ def run_self_test() -> None:
     assert settings["autoBlackBars"] is True
     assert settings["adaptiveSmoothing"] is True
     assert settings["quantStep"] == 2
+    assert settings["bulbBrightness"] == 100
+    assert settings["bulbColor"] == "#FFD400"
     assert len(settings["zoneCalibration"]) == SEGMENT_COUNT
     validator = object.__new__(StudioState)
     validator.monitors = [None]
@@ -814,6 +981,8 @@ def run_self_test() -> None:
     assert thin["zoneReach"] == 0.05 and thin["cornerReach"] == 0.05
     assert validator._validated_settings({"qualityPreset": "latency"})["qualityPreset"] == "latency"
     assert StudioState.parse_color("#FFD400") == (255, 212, 0)
+    bulb = validator._validated_settings({"bulbBrightness": 900, "bulbColor": "#0a84ff"})
+    assert bulb["bulbBrightness"] == 100 and bulb["bulbColor"] == "#0A84FF"
     print(f"{APP_NAME} {APP_VERSION}: self-test passed")
 
 
