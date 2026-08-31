@@ -20,8 +20,9 @@ from typing import Any
 
 
 APP_NAME = "H6199 Studio"
-APP_VERSION = "1.4.4"
+APP_VERSION = "1.4.6"
 DEFAULT_PORT = 8765
+DEVICE_NAME_LIMIT = 40
 
 
 def add_local_paths() -> None:
@@ -67,6 +68,8 @@ def static_root() -> Path:
 
 def default_settings() -> dict[str, Any]:
     return {
+        "stripName": "H6199 strip",
+        "bulbName": "H6001 bulb",
         "qualityPreset": "fidelity",
         "monitor": 0,
         "mapping": list(range(SEGMENT_COUNT)),
@@ -201,6 +204,11 @@ class StudioState:
             validated.append(item)
         return validated
 
+    @staticmethod
+    def _validated_device_name(raw: Any, fallback: str) -> str:
+        compact = " ".join(str(raw or "").split())
+        return compact[:DEVICE_NAME_LIMIT] or fallback
+
     def _validated_settings(self, incoming: dict[str, Any]) -> dict[str, Any]:
         base = default_settings()
         base.update(incoming)
@@ -241,6 +249,8 @@ class StudioState:
         if quality_preset not in {"fidelity", "latency", "balanced", "stable", "custom"}:
             quality_preset = "custom"
         return {
+            "stripName": self._validated_device_name(base.get("stripName"), "H6199 strip"),
+            "bulbName": self._validated_device_name(base.get("bulbName"), "H6001 bulb"),
             "qualityPreset": quality_preset,
             "monitor": monitor,
             "mapping": mapping,
@@ -341,6 +351,19 @@ class StudioState:
             self._configure_capture()
             self.save_settings()
         self.log("Capture settings updated")
+
+    def rename_device(self, device: str, name: str) -> None:
+        if device == "strip":
+            key, fallback = "stripName", "H6199 strip"
+        elif device == "bulb":
+            key, fallback = "bulbName", "H6001 bulb"
+        else:
+            raise ValueError("Unknown device type")
+        display_name = self._validated_device_name(name, fallback)
+        with self.lock:
+            self.settings[key] = display_name
+            self.save_settings()
+        self.log(f"{fallback} display name set to {display_name}")
 
     def log(self, message: str) -> None:
         with self.lock:
@@ -912,6 +935,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                 state.set_solid(str(body.get("color", "")))
             elif self.path == "/api/settings":
                 state.update_settings(body)
+            elif self.path == "/api/device/name":
+                state.rename_device(str(body.get("device", "")), str(body.get("name", "")))
             elif self.path == "/api/brightness":
                 state.set_brightness(int(body.get("value", 65)))
             elif self.path == "/api/test-segment":
@@ -959,6 +984,10 @@ def run_self_test() -> None:
         path = static_root() / filename
         assert path.is_file() and path.stat().st_size > 500, f"Missing frontend asset: {filename}"
     settings = default_settings()
+    assert settings["stripName"] == "H6199 strip"
+    assert settings["bulbName"] == "H6001 bulb"
+    assert StudioState._validated_device_name("  Living   Room  ", "Fallback") == "Living Room"
+    assert StudioState._validated_device_name("", "Fallback") == "Fallback"
     assert settings["mapping"] == list(range(SEGMENT_COUNT))
     assert settings["captureWidth"] == 640
     assert settings["paletteSize"] == SEGMENT_COUNT

@@ -10,7 +10,7 @@ H6199 Studio is an open-source Windows ambient screen-lighting controller for th
 
 ## Interface
 
-![H6199 Studio interface showing device controls, the live screen map, color selection, physical segment mapping, and activity history](docs/images/h6199-studio-ui.png)
+![H6199 Studio two-column interface with H6199 strip controls, H6001 bulb controls, collapsed advanced strip maps, and activity history](docs/images/h6199-studio-ui.png)
 
 ## Features
 
@@ -18,9 +18,10 @@ H6199 Studio is an open-source Windows ambient screen-lighting controller for th
 - Direct Windows screen capture with MSS and a Pillow fallback
 - Fifteen configurable trapezoidal screen zones with guided physical mapping
 - Linear-light sampling, adaptive smoothing, black-bar detection, and color calibration
-- A dedicated H6199 strip workspace for light mode, screen mapping, and segment mapping
+- A dedicated H6199 strip workspace with connection, power, brightness, and light mode in one device card
 - A hardware-safe segmented strip selector with twelve saturated hues and a white center
-- A visually separate H6001 bulb workspace with power, verified percentage brightness, and RGB controls
+- A parallel H6001 bulb workspace with power, verified percentage brightness, and segmented RGB controls
+- Consistent H6199 strip / H6001 bulb naming with optional local display names for either device
 - Bluetooth acknowledgement tracking, keepalives, and reconnect handling
 - Dark responsive interface with a collapsible live screen map
 - Settings stored locally under `%APPDATA%\H6199ScreenSync`
@@ -37,7 +38,7 @@ The bulb workspace supports:
 
 - Independent power control
 - Brightness from 1–100% with device readback beside the slider
-- Manual RGB color selection and exact hex entry
+- Segmented RGB color selection with advanced native-picker and exact-hex entry
 - One-click matching to the color currently selected for the H6199 strip
 - Separate connection and transport-health status
 
@@ -105,6 +106,7 @@ The PyInstaller onedir package is written to `dist\H6199Studio`. Build output an
 - Screen pixels and sampled lighting colors are not sent to a cloud service.
 - Preview frames remain in memory and are not saved by the application.
 - Preferred Bluetooth addresses for the H6199 and H6001 are stored only in the local settings file.
+- Custom device display names are stored in that same local settings file and never change Bluetooth identity.
 
 ## Documentation
 

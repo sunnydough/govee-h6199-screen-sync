@@ -39,20 +39,23 @@
     <main class="workspace">
       <aside class="control-column">
         <div class="device-group-heading strip-group-heading">
-          <div><span>PRIMARY LIGHT</span><h2>H6199 light strip</h2><p>Device, light mode, screen map, and physical segment mapping</p></div>
+          <div><span>STRIP · H6199</span><h2 id="stripColumnName">H6199 strip</h2><p>Connection, output, screen map, and segment mapping</p></div>
           <strong>RGBIC · 15 ZONES</strong>
         </div>
         <section class="card connection-card">
           <div class="card-heading">
             <div class="heading-copy">
               <span class="section-number">01</span>
-              <div><h2>Strip device</h2><p>Bluetooth connection and master output</p></div>
+              <div><h2 id="stripDisplayName">H6199 strip</h2><p>Govee H6199 · Bluetooth RGBIC device</p></div>
             </div>
-            <button id="scanButton" class="button quiet compact-button" type="button" data-tooltip="Search nearby Bluetooth devices for the H6199 controller and H6001 bulb."><span class="button-label">Scan</span></button>
+            <div class="device-heading-actions">
+              <button id="stripRenameButton" class="button quiet compact-button rename-button" type="button" data-tooltip="Set a local display name for this H6199 strip."><span class="button-label">Rename</span></button>
+              <button id="scanButton" class="button quiet compact-button" type="button" data-tooltip="Search nearby Bluetooth devices for the H6199 controller and H6001 bulb."><span class="button-label">Scan</span></button>
+            </div>
           </div>
 
           <div class="device-control">
-            <label class="field-label" for="deviceSelect">H6199 CONTROLLER</label>
+            <label class="field-label" for="deviceSelect">BLUETOOTH DEVICE · H6199</label>
             <div class="field-row">
               <select id="deviceSelect" aria-label="Bluetooth device" data-tooltip="Choose the H6199 controller this local app should use."><option value="">Searching for H6199...</option></select>
               <button id="connectButton" class="button secondary connect-button" type="button" data-tooltip="Open or close the direct Bluetooth connection to the selected controller."><span class="button-label">Connect</span></button>
@@ -76,68 +79,10 @@
             <div><span>ZONES</span><strong>15</strong></div>
             <div><span>OUTPUT</span><strong>Direct BLE</strong></div>
           </div>
-        </section>
-
-        <div class="device-group-heading bulb-group-heading">
-          <div><span>SECONDARY LIGHT</span><h2>H6001 bulb</h2><p>Independent device, color, brightness, and power</p></div>
-          <strong>RGB · 1 LIGHT</strong>
-        </div>
-        <section class="card bulb-card">
-          <div class="card-heading compact-heading">
-            <div class="heading-copy">
-              <span class="section-number">AUX</span>
-              <div><h2>H6001 bulb</h2><p>Independent Bluetooth accessory control</p></div>
-            </div>
-            <div id="bulbBadge" class="mini-status offline"><i></i><span>Offline</span></div>
-          </div>
-
-          <div class="bulb-layout">
-          <div class="bulb-device-panel">
-          <div class="device-control">
-            <label class="field-label" for="bulbDeviceSelect">BLUETOOTH BULB</label>
-            <div class="field-row">
-              <select id="bulbDeviceSelect" aria-label="H6001 Bluetooth bulb" data-tooltip="Choose the nearby Govee H6001 bulb."><option value="">Searching for H6001...</option></select>
-              <button id="bulbConnectButton" class="button secondary connect-button" type="button" data-tooltip="Open or close a separate Bluetooth connection to the bulb."><span class="button-label">Connect</span></button>
-            </div>
-            <p id="bulbConnectionHint" class="field-hint">The shared scan finds both Govee devices.</p>
-          </div>
-
-          <button id="bulbPowerButton" class="power-control accessory-power" type="button" role="switch" aria-checked="false" data-requires-bulb data-tooltip="Turn the H6001 bulb on or off without changing the H6199 strip." disabled>
-            <span class="power-icon" aria-hidden="true"><i></i></span>
-            <span class="power-copy"><strong>Bulb power</strong><small id="bulbPowerHint">Connect to control the bulb</small></span>
-            <span id="bulbPowerState" class="power-state">OFFLINE</span>
-          </button>
-          </div>
-
-          <div class="bulb-output-panel">
-          <div class="bulb-brightness-control">
-          <div class="range-header">
-            <label for="bulbBrightness">BULB BRIGHTNESS</label>
-            <output id="bulbBrightnessOutput">100%</output>
-          </div>
-          <input id="bulbBrightness" class="range" type="range" min="1" max="100" value="100" data-requires-bulb data-tooltip="Set the H6001 bulb brightness independently." disabled>
-          <p id="bulbBrightnessHint" class="field-hint">Connect to read the bulb's reported level.</p>
-          </div>
-
-          <div class="bulb-color-control">
-            <label class="field-label" for="bulbHexInput">BULB COLOR</label>
-            <div class="bulb-color-row">
-              <input id="bulbColorInput" type="color" value="#ffd400" aria-label="Bulb color picker" data-tooltip="Choose a color for the H6001 bulb.">
-              <input id="bulbHexInput" type="text" value="#FFD400" maxlength="7" spellcheck="false" aria-label="Bulb hex color">
-              <button id="bulbApplyButton" class="button accent" type="button" data-requires-bulb data-tooltip="Power on the bulb and apply this color." disabled><span class="button-label">Apply</span></button>
-            </div>
-            <button id="bulbMatchButton" class="button quiet full compact-button" type="button" data-requires-bulb data-tooltip="Apply the currently selected strip color to the H6001 bulb immediately." disabled><span class="button-label">Match selected strip color</span></button>
-          </div>
-          </div>
-          </div>
-        </section>
-
-        <section class="card mode-card">
-          <div class="card-heading compact-heading">
-            <div class="heading-copy">
-              <span class="section-number">02</span>
-              <div><h2>Strip light mode</h2><p>Choose a static color or mirror your display</p></div>
-            </div>
+          <section class="strip-mode-section" aria-labelledby="stripModeHeading">
+          <div class="control-heading strip-mode-heading">
+            <div><span>LIGHT MODE</span><strong id="stripModeHeading">Strip output</strong></div>
+            <small>Solid color or screen sync</small>
           </div>
 
           <div class="mode-tabs" role="tablist" aria-label="Lighting mode">
@@ -285,23 +230,103 @@
             </details>
           </div>
         </section>
+        </section>
+
+        <div class="device-group-heading bulb-group-heading">
+          <div><span>BULB · H6001</span><h2 id="bulbColumnName">H6001 bulb</h2><p>Connection, output, color, brightness, and power</p></div>
+          <strong>RGB · 1 LIGHT</strong>
+        </div>
+        <section class="card bulb-card">
+          <div class="card-heading compact-heading">
+            <div class="heading-copy">
+              <span class="section-number">02</span>
+              <div><h2 id="bulbDisplayName">H6001 bulb</h2><p>Govee H6001 · Bluetooth RGB device</p></div>
+            </div>
+            <div class="device-heading-actions">
+              <button id="bulbRenameButton" class="button quiet compact-button rename-button" type="button" data-tooltip="Set a local display name for this H6001 bulb."><span class="button-label">Rename</span></button>
+              <div id="bulbBadge" class="mini-status offline"><i></i><span>Offline</span></div>
+            </div>
+          </div>
+
+          <div class="bulb-layout">
+            <div class="bulb-device-panel">
+              <div class="device-control">
+                <label class="field-label" for="bulbDeviceSelect">BLUETOOTH DEVICE · H6001</label>
+                <div class="field-row">
+                  <select id="bulbDeviceSelect" aria-label="H6001 Bluetooth bulb" data-tooltip="Choose the nearby Govee H6001 bulb."><option value="">Searching for H6001...</option></select>
+                  <button id="bulbConnectButton" class="button secondary connect-button" type="button" data-tooltip="Open or close a separate Bluetooth connection to the bulb."><span class="button-label">Connect</span></button>
+                </div>
+                <p id="bulbConnectionHint" class="field-hint">The shared scan finds both Govee devices.</p>
+              </div>
+
+              <button id="bulbPowerButton" class="power-control accessory-power" type="button" role="switch" aria-checked="false" data-requires-bulb data-tooltip="Turn the H6001 bulb on or off without changing the H6199 strip." disabled>
+                <span class="power-icon" aria-hidden="true"><i></i></span>
+                <span class="power-copy"><strong>Bulb power</strong><small id="bulbPowerHint">Connect to control the bulb</small></span>
+                <span id="bulbPowerState" class="power-state">OFFLINE</span>
+              </button>
+            </div>
+
+            <div class="bulb-output-panel">
+              <div class="bulb-brightness-control">
+                <div class="range-header">
+                  <label for="bulbBrightness">BRIGHTNESS</label>
+                  <output id="bulbBrightnessOutput">100%</output>
+                </div>
+                <input id="bulbBrightness" class="range" type="range" min="1" max="100" value="100" data-requires-bulb data-tooltip="Set the H6001 bulb brightness independently." disabled>
+                <p id="bulbBrightnessHint" class="field-hint">Connect to read the bulb's reported level.</p>
+              </div>
+
+              <div class="bulb-color-control">
+                <div class="control-heading">
+                  <div><span>COLOR</span><strong>Bulb output</strong></div>
+                  <small>12 reliable colors + white</small>
+                </div>
+                <div class="bulb-wheel-layout">
+                  <div class="wheel-wrap bulb-wheel-wrap" data-tooltip="Choose one of twelve saturated bulb colors, or select white in the center.">
+                    <canvas id="bulbColorWheel" width="244" height="244" aria-label="Segmented bulb color selector with twelve saturated hues and white"></canvas>
+                    <div id="bulbWheelCursor" class="wheel-cursor" aria-hidden="true"></div>
+                  </div>
+                  <div class="bulb-wheel-actions">
+                    <div class="bulb-color-readout" aria-live="polite">
+                      <span id="bulbColorSwatch" class="selected-swatch" aria-hidden="true"></span>
+                      <div><span>SELECTED COLOR</span><strong id="bulbColorValue">#FFD400</strong></div>
+                    </div>
+                    <button id="bulbApplyButton" class="button accent full" type="button" data-requires-bulb data-tooltip="Power on the bulb and apply the selected color." disabled><span class="button-label">Apply color to bulb</span></button>
+                    <button id="bulbMatchButton" class="button quiet full compact-button" type="button" data-requires-bulb data-tooltip="Apply the currently selected strip color to the H6001 bulb immediately." disabled><span class="button-label">Match selected strip color</span></button>
+                  </div>
+                </div>
+
+                <details id="bulbCustomColorDetails" class="bulb-custom-color">
+                  <summary><span><strong>Advanced custom color</strong><small>Native picker and exact hex input</small></span><i aria-hidden="true"></i></summary>
+                  <div class="bulb-custom-body">
+                    <label class="field-label" for="bulbHexInput">CUSTOM COLOR</label>
+                    <div class="bulb-color-row">
+                      <input id="bulbColorInput" type="color" value="#ffd400" aria-label="Bulb color picker" data-tooltip="Choose any custom color for the H6001 bulb.">
+                      <input id="bulbHexInput" type="text" value="#FFD400" maxlength="7" spellcheck="false" aria-label="Bulb hex color">
+                    </div>
+                    <p class="tool-note">Choose a custom value here, then use Apply color to bulb above.</p>
+                  </div>
+                </details>
+              </div>
+            </div>
+          </div>
+        </section>
       </aside>
 
       <section class="visual-column">
-        <section class="card preview-card">
-          <div class="card-heading">
+        <details id="screenMapDetails" class="card preview-card advanced-strip-card">
+          <summary class="card-heading advanced-summary">
             <div class="heading-copy">
               <span class="section-number">03</span>
               <div><h2>Strip screen map</h2><p>H6199 sampling zones on the selected display</p></div>
             </div>
-            <div class="preview-heading-actions">
-              <button id="liveMapToggle" class="map-visibility-toggle" type="button" role="switch" aria-checked="true" data-tooltip="Show or hide the browser's live screen visualization. Hiding it does not stop Screen Sync and reduces preview refresh work.">
-                <span id="liveMapToggleLabel">Hide map</span><i aria-hidden="true"></i>
-              </button>
+            <div class="advanced-summary-meta">
+              <span class="advanced-tag">Advanced</span>
               <div id="modeBadge" class="mode-badge" data-tooltip="Current output state: Idle, Preview, Screen, Solid, or Calibrate.">IDLE</div>
+              <i class="disclosure-chevron" aria-hidden="true"></i>
             </div>
-          </div>
-          <div id="liveMapBody" class="live-map-body"><div class="live-map-content">
+          </summary>
+          <div id="liveMapBody" class="live-map-body advanced-card-body"><div class="live-map-content">
           <div class="preview-frame">
             <img id="previewImage" alt="Screen capture preview with numbered sampling zones" hidden>
             <div id="previewPlaceholder" class="preview-placeholder">
@@ -317,16 +342,18 @@
           </div>
           <div class="preview-footer"><span>ZONE MAP STAYS AVAILABLE WHILE IDLE</span><span>LOOPBACK ONLY · NO CLOUD</span></div>
           </div></div>
-        </section>
+        </details>
 
         <section class="lower-grid">
-          <section class="card mapping-card">
-            <div class="card-heading mapping-heading">
+          <details id="segmentMapDetails" class="card mapping-card advanced-strip-card">
+            <summary class="card-heading mapping-heading advanced-summary">
               <div class="heading-copy">
                 <span class="section-number">04</span>
                 <div><h2>Strip segment map</h2><p>S01-S11 are independently addressable. S12-S15 are screen-source zones averaged into the remaining whole-strip fallback area.</p></div>
               </div>
-            </div>
+              <div class="advanced-summary-meta"><span class="advanced-tag">Advanced</span><i class="disclosure-chevron" aria-hidden="true"></i></div>
+            </summary>
+            <div class="advanced-card-body">
             <div id="calibrationGuide" class="calibration-guide" aria-live="polite" hidden>
               <div class="guide-copy">
                 <span id="guideEyebrow">GUIDED MAPPING</span>
@@ -348,7 +375,8 @@
               </div>
               <span id="mappingHint">Duplicate zones are supported for wrapped layouts.</span>
             </div>
-          </section>
+            </div>
+          </details>
 
           <aside class="card activity-card">
             <div class="card-heading compact-heading">
@@ -365,10 +393,26 @@
     </main>
 
     <footer class="footer">
-      <div><strong>H6199 Studio</strong><span id="versionText">v1.4.4</span></div>
+      <div><strong>H6199 Studio</strong><span id="versionText">v1.4.6</span></div>
       <div class="footer-actions"><span>Local hardware bridge</span><button id="shutdownButton" class="footer-button" type="button" data-tooltip="Disconnect Bluetooth and stop the local controller service completely.">Stop service</button></div>
     </footer>
   </div>
+
+  <dialog id="deviceNameDialog" class="device-name-dialog" aria-labelledby="deviceNameDialogTitle">
+    <form id="deviceNameForm" method="dialog">
+      <div class="dialog-heading">
+        <div><span id="deviceNameModel">DEVICE</span><h2 id="deviceNameDialogTitle">Rename device</h2></div>
+        <button id="deviceNameCloseButton" class="dialog-close" type="button" aria-label="Close rename dialog">×</button>
+      </div>
+      <label class="field-label" for="deviceNameInput">DISPLAY NAME</label>
+      <input id="deviceNameInput" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="Enter a device name">
+      <p>Stored only on this computer. Bluetooth identity and reconnection settings are unchanged.</p>
+      <div class="dialog-actions">
+        <button id="deviceNameCancelButton" class="button quiet" type="button"><span class="button-label">Cancel</span></button>
+        <button id="deviceNameSaveButton" class="button accent" type="submit"><span class="button-label">Save name</span></button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"><span class="toast-dot"></span><span id="toastText"></span></div>
   <div id="featureTooltip" class="feature-tooltip" role="tooltip"></div>

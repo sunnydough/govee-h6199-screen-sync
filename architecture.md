@@ -1,4 +1,4 @@
-# H6199 Studio 1.4.4 architecture and BLE protocol notes
+# H6199 Studio 1.4.6 architecture and BLE protocol notes
 
 This document records how H6199 Studio is structured, how screen colors reach the LEDs, and how its H6199 and H6001 Bluetooth paths work. It is intentionally more detailed than the user-facing README so the project can be maintained or rebuilt without repeating the hardware investigation.
 
@@ -51,11 +51,12 @@ At runtime, `StudioState` creates one `CaptureWorker` thread and one `BleBridge`
 4. Mutating requests use `POST` and include the per-process `X-H6199-Token` returned in state. Important routes are:
    - `/api/scan`, `/api/connect`, `/api/disconnect`
    - `/api/bulb/connect`, `/api/bulb/disconnect`, `/api/bulb/power`, `/api/bulb/brightness`, `/api/bulb/color`
+   - `/api/device/name` for locally persisted H6199 and H6001 display names
    - `/api/power`, `/api/brightness`, `/api/solid`
    - `/api/preview/start`, `/api/screen/start`, `/api/capture/stop`
    - `/api/settings`, `/api/test-segment`, `/api/shutdown`
    - `/api/preview.jpg` serves the most recent annotated preview image.
-5. In Preview mode the capture worker samples the screen but does not submit colors to Bluetooth. In Screen mode it submits colors and also refreshes the annotated preview image. The idle zone map remains available even when capture is stopped. A browser-local visibility preference can collapse the map and suspend preview-image requests without stopping capture or BLE output; guided calibration temporarily overrides that preference.
+5. In Preview mode the capture worker samples the screen but does not submit colors to Bluetooth. In Screen mode it submits colors and also refreshes the annotated preview image. The idle zone map remains available even when capture is stopped. The screen-map disclosure starts collapsed and suspends preview-image requests while closed without stopping capture or BLE output; guided calibration temporarily opens it.
 
 ## 4. Screen-sync pipeline
 
@@ -236,7 +237,7 @@ Screen Sync instead keeps a latest-color frame in the BLE bridge, so slow GATT w
 
 ## 9. Persistence and packaging
 
-The web service stores monitor selection, mapping, quality profile, capture resolution, sampling mode, highlight response, shadow influence, linear-light precision, Gaussian edge weighting, black-bar detection, adaptive smoothing, FPS, palette size, wedge geometry, black handling, quantization, gamma/RGB correction, all 15 zone-calibration records, H6199 brightness/color/address, and H6001 brightness/color/address in:
+The web service stores monitor selection, mapping, quality profile, capture resolution, sampling mode, highlight response, shadow influence, linear-light precision, Gaussian edge weighting, black-bar detection, adaptive smoothing, FPS, palette size, wedge geometry, black handling, quantization, gamma/RGB correction, all 15 zone-calibration records, H6199 brightness/color/address/display name, and H6001 brightness/color/address/display name in:
 
 ```text
 %APPDATA%\\H6199ScreenSync\\web-settings.json

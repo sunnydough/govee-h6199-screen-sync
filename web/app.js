@@ -7,11 +7,14 @@ const ui = {
   currentColor: "#FFD400",
   wheelHue: 0.1389,
   wheelSaturation: 1,
+  bulbWheelHue: 0.1389,
+  bulbWheelSaturation: 1,
+  renameDevice: null,
   initialized: false,
   previewTimer: null,
   previewActive: false,
   previewLoading: false,
-  liveMapVisible: true,
+  liveMapVisible: false,
   pollTimer: null,
   pollInFlight: false,
   toastTimer: null,
@@ -45,8 +48,6 @@ const ui = {
     resumeMapVisible: true,
   },
 };
-
-const LIVE_MAP_STORAGE_KEY = "h6199.liveMapVisible";
 
 const STRIP_WHEEL_COLORS = Object.freeze([
   "#FF0000", "#FF8000", "#FFFF00", "#80FF00",
@@ -294,7 +295,7 @@ function bindTooltips() {
     if (target) hideTooltip(target);
   });
   window.addEventListener("resize",()=>{
-    updateWheelCursor();
+    updateWheelCursors();
     if (ui.tooltipTarget) positionTooltip(ui.tooltipTarget);
   });
   window.addEventListener("scroll",()=>{
@@ -322,8 +323,6 @@ function syncButtonAvailability() {
   if (guideBack) guideBack.disabled = calibration.busy || calibration.stepIndex === 0;
   if (guideSkip) guideSkip.disabled = calibration.busy;
   if (guideCancel) guideCancel.disabled = calibration.busy;
-  const liveMapToggle = $("#liveMapToggle");
-  if (liveMapToggle) liveMapToggle.disabled = calibration.active;
   const select = $("#deviceSelect");
   select.disabled = Boolean(state.connected || state.connecting);
   $("#scanButton").disabled = Boolean(state.connecting || ui.busyButtons.has($("#scanButton")));
@@ -403,8 +402,7 @@ function hexToRgb(hex) {
   return [0,2,4].map((index) => parseInt(clean.slice(index,index+2),16));
 }
 
-function drawColorWheel() {
-  const canvas = $("#colorWheel");
+function drawSegmentedWheel(canvas) {
   const context = canvas.getContext("2d");
   const { width, height } = canvas;
   const cx = width / 2, cy = height / 2, radius = width / 2 - 4;
@@ -443,9 +441,14 @@ function drawColorWheel() {
   context.fillText("WHITE",cx,cy);
 }
 
-function wheelSelectionPosition() {
-  if (ui.wheelSaturation < .08) return { hue:0, distance:0 };
-  const segment = Math.round(ui.wheelHue*STRIP_WHEEL_COLORS.length)%STRIP_WHEEL_COLORS.length;
+function drawColorWheels() {
+  drawSegmentedWheel($("#colorWheel"));
+  drawSegmentedWheel($("#bulbColorWheel"));
+}
+
+function wheelSelectionPosition(hue, saturation) {
+  if (saturation < .08) return { hue:0, distance:0 };
+  const segment = Math.round(hue*STRIP_WHEEL_COLORS.length)%STRIP_WHEEL_COLORS.length;
   return {
     hue:segment/STRIP_WHEEL_COLORS.length,
     distance:.68,
@@ -457,32 +460,47 @@ function segmentedWheelColor(hue) {
   return STRIP_WHEEL_COLORS[segment];
 }
 
-function updateWheelCursor() {
-  const canvas = $("#colorWheel");
+function updateDeviceWheelCursor(canvas, cursor, hue, saturation) {
   const size = canvas.clientWidth;
   if (!size) return;
   const radius = Math.max(0, size / 2 - 4);
-  const position = wheelSelectionPosition();
+  const position = wheelSelectionPosition(hue, saturation);
   const angle = position.hue * Math.PI * 2;
   const distance = position.distance * radius;
-  const cursor = $("#wheelCursor");
   cursor.style.left = `${size/2 + Math.cos(angle)*distance}px`;
   cursor.style.top = `${size/2 + Math.sin(angle)*distance}px`;
 }
 
-function wheelPointer(event) {
-  const canvas = $("#colorWheel");
+function updateWheelCursors() {
+  updateDeviceWheelCursor($("#colorWheel"), $("#wheelCursor"), ui.wheelHue, ui.wheelSaturation);
+  updateDeviceWheelCursor($("#bulbColorWheel"), $("#bulbWheelCursor"), ui.bulbWheelHue, ui.bulbWheelSaturation);
+}
+
+function updateWheelCursor() {
+  updateDeviceWheelCursor($("#colorWheel"), $("#wheelCursor"), ui.wheelHue, ui.wheelSaturation);
+}
+
+function updateBulbWheelCursor() {
+  updateDeviceWheelCursor($("#bulbColorWheel"), $("#bulbWheelCursor"), ui.bulbWheelHue, ui.bulbWheelSaturation);
+}
+
+function wheelColorFromPointer(event, canvas) {
   const rect = canvas.getBoundingClientRect();
   const cx = rect.width/2, cy = rect.height/2;
   const dx = event.clientX-rect.left-cx, dy = event.clientY-rect.top-cy;
   const radius = rect.width/2-4;
   const distance = Math.hypot(dx,dy);
-  if (distance <= radius*.29) {
-    setColor("#FFFFFF",true,true);
-    return;
-  }
+  if (distance <= radius*.29) return "#FFFFFF";
   const hue = (Math.atan2(dy,dx)/(Math.PI*2)+1)%1;
-  setColor(segmentedWheelColor(hue),true,true);
+  return segmentedWheelColor(hue);
+}
+
+function wheelPointer(event) {
+  setColor(wheelColorFromPointer(event,$("#colorWheel")),true,true);
+}
+
+function bulbWheelPointer(event) {
+  setBulbPickerColor(wheelColorFromPointer(event,$("#bulbColorWheel")));
 }
 
 function renderDelivery(status, message, color = ui.currentColor) {
@@ -531,7 +549,36 @@ function setBulbPickerColor(hex) {
   const normalized = rgbToHex(rgb);
   $("#bulbHexInput").value = normalized;
   $("#bulbColorInput").value = normalized.toLowerCase();
+  $("#bulbColorSwatch").style.backgroundColor = normalized;
+  setText("#bulbColorValue",normalized);
+  [ui.bulbWheelHue, ui.bulbWheelSaturation] = rgbToHsv(...rgb);
+  updateBulbWheelCursor();
   return true;
+}
+
+function renderDeviceNames(settings = {}) {
+  const stripName = String(settings.stripName || "H6199 strip");
+  const bulbName = String(settings.bulbName || "H6001 bulb");
+  setText("#stripColumnName",stripName);
+  setText("#stripDisplayName",stripName);
+  setText("#bulbColumnName",bulbName);
+  setText("#bulbDisplayName",bulbName);
+  $("#stripRenameButton").setAttribute("aria-label",`Rename ${stripName}`);
+  $("#bulbRenameButton").setAttribute("aria-label",`Rename ${bulbName}`);
+}
+
+function openDeviceNameDialog(device) {
+  const isStrip = device === "strip";
+  const fallback = isStrip ? "H6199 strip" : "H6001 bulb";
+  const currentName = ui.state?.settings?.[isStrip ? "stripName" : "bulbName"] || fallback;
+  ui.renameDevice = isStrip ? "strip" : "bulb";
+  setText("#deviceNameModel",isStrip ? "STRIP · H6199" : "BULB · H6001");
+  setText("#deviceNameDialogTitle",`Rename ${currentName}`);
+  const input = $("#deviceNameInput");
+  input.value = currentName;
+  const dialog = $("#deviceNameDialog");
+  if (!dialog.open) dialog.showModal();
+  requestAnimationFrame(()=>{ input.focus(); input.select(); });
 }
 
 function setTab(tab) {
@@ -658,7 +705,7 @@ async function finishGuidedMapping(completed) {
   updateCalibrationGuide();
   if (ui.state) renderZoneMap(ui.state,true);
   await restorePreCalibrationMode();
-  setLiveMapVisibility(ui.calibration.resumeMapVisible,{persist:false});
+  setLiveMapVisibility(ui.calibration.resumeMapVisible);
   toast(completed ? "Guided mapping saved — previous light mode restored" : "Calibration paused — completed assignments were saved");
 }
 
@@ -668,7 +715,7 @@ async function beginGuidedMapping() {
   ui.calibration.resumePower=Boolean(ui.state.powerOn);
   ui.calibration.resumeColor=ui.state.settings?.solidColor || ui.currentColor;
   ui.calibration.resumeMapVisible=ui.liveMapVisible;
-  setLiveMapVisibility(true,{persist:false});
+  setLiveMapVisibility(true);
   ui.calibration.active=true;
   ui.calibration.stepIndex=0;
   ui.calibration.busy=false;
@@ -682,7 +729,7 @@ async function beginGuidedMapping() {
     ui.zoneMapSignature="";
     updateCalibrationGuide();
     if (ui.state) renderZoneMap(ui.state,true);
-    setLiveMapVisibility(ui.calibration.resumeMapVisible,{persist:false});
+    setLiveMapVisibility(ui.calibration.resumeMapVisible);
     throw error;
   }
 }
@@ -1055,7 +1102,7 @@ function initializeFromState(state) {
   setBulbPickerColor(state.settings.bulbColor || "#FFD400");
   syncAdvancedFromSettings(state,true);
   updateRangeOutputs();
-  setLiveMapVisibility(readLiveMapPreference(),{persist:false});
+  setLiveMapVisibility(false);
   renderZoneMap(state,true);
   ui.initialized=true;
 }
@@ -1109,6 +1156,7 @@ function updateState(state) {
         : `${captureBackend.toUpperCase()} · —`);
   $("#fpsText").classList.toggle("recovering",captureRecovering);
   setText("#versionText",`v${state.version}`);
+  renderDeviceNames(state.settings);
 
   const connecting = Boolean(state.connecting);
   const bulbConnecting = Boolean(bulb.connecting);
@@ -1318,24 +1366,12 @@ function stopPreviewRefresh() {
   if (ui.state && ui.liveMapVisible) renderZoneMap(ui.state);
 }
 
-function readLiveMapPreference() {
-  try { return localStorage.getItem(LIVE_MAP_STORAGE_KEY) !== "false"; }
-  catch (_error) { return true; }
-}
-
-function setLiveMapVisibility(visible,{persist=true}={}) {
+function setLiveMapVisibility(visible,{syncDetails=true}={}) {
   ui.liveMapVisible=Boolean(visible);
   const card=$(".preview-card");
-  const toggle=$("#liveMapToggle");
+  const details=$("#screenMapDetails");
   card?.classList.toggle("map-hidden",!ui.liveMapVisible);
-  if (toggle) {
-    toggle.setAttribute("aria-checked",String(ui.liveMapVisible));
-    setText("#liveMapToggleLabel",ui.liveMapVisible ? "Hide map" : "Show map");
-  }
-  if (persist) {
-    try { localStorage.setItem(LIVE_MAP_STORAGE_KEY,String(ui.liveMapVisible)); }
-    catch (_error) { /* Browser storage can be disabled; the session still works. */ }
-  }
+  if (syncDetails && details && details.open !== ui.liveMapVisible) details.open=ui.liveMapVisible;
   if (!ui.liveMapVisible) {
     stopPreviewRefresh();
     return;
@@ -1380,6 +1416,34 @@ function bindEvents() {
   wheel.addEventListener("pointermove",(event)=>{ if(dragging) wheelPointer(event); });
   wheel.addEventListener("pointerup",()=>dragging=false);
   wheel.addEventListener("pointercancel",()=>dragging=false);
+
+  const bulbWheel=$("#bulbColorWheel");
+  let bulbDragging=false;
+  bulbWheel.addEventListener("pointerdown",(event)=>{ bulbDragging=true; bulbWheel.setPointerCapture(event.pointerId); bulbWheelPointer(event); });
+  bulbWheel.addEventListener("pointermove",(event)=>{ if(bulbDragging) bulbWheelPointer(event); });
+  bulbWheel.addEventListener("pointerup",()=>bulbDragging=false);
+  bulbWheel.addEventListener("pointercancel",()=>bulbDragging=false);
+
+  $("#stripRenameButton").addEventListener("click",()=>openDeviceNameDialog("strip"));
+  $("#bulbRenameButton").addEventListener("click",()=>openDeviceNameDialog("bulb"));
+  $("#deviceNameCloseButton").addEventListener("click",()=>$("#deviceNameDialog").close());
+  $("#deviceNameCancelButton").addEventListener("click",()=>$("#deviceNameDialog").close());
+  $("#deviceNameDialog").addEventListener("click",(event)=>{
+    if (event.target === event.currentTarget) event.currentTarget.close();
+  });
+  $("#deviceNameForm").addEventListener("submit",(event)=>{
+    event.preventDefault();
+    const device=ui.renameDevice;
+    const name=$("#deviceNameInput").value.trim().replace(/\s+/g," ");
+    if (!device || !name) {
+      toast("Enter a device name",true);
+      return;
+    }
+    runAction($("#deviceNameSaveButton"),async()=>{
+      await post("/api/device/name",{device,name});
+      $("#deviceNameDialog").close();
+    },()=>`${device === "strip" ? "H6199 strip" : "H6001 bulb"} renamed to ${name}`);
+  });
 
   $("#hexInput").addEventListener("change",(event)=>{
     if (!setColor(event.target.value)) {
@@ -1469,10 +1533,12 @@ function bindEvents() {
   },"Screen sync started"));
   $("#stopCaptureButton").addEventListener("click",()=>runAction($("#stopCaptureButton"),()=>post("/api/capture/stop"),"Screen capture stopped"));
 
-  $("#liveMapToggle").addEventListener("click",()=>{
-    if (ui.calibration.active) return;
-    setLiveMapVisibility(!ui.liveMapVisible);
-    toast(ui.liveMapVisible ? "Live screen map shown" : "Live screen map hidden â€” Screen Sync is still running");
+  $("#screenMapDetails").addEventListener("toggle",(event)=>{
+    if (ui.calibration.active && !event.currentTarget.open) {
+      event.currentTarget.open=true;
+      return;
+    }
+    setLiveMapVisibility(event.currentTarget.open,{syncDetails:false});
   });
 
   $("#saveMappingButton").addEventListener("click",()=>runAction($("#saveMappingButton"),()=>saveSettings(),"Segment mapping saved"));
@@ -1650,8 +1716,8 @@ async function poll() {
   }
 }
 
-drawColorWheel();
-updateWheelCursor();
+drawColorWheels();
+updateWheelCursors();
 bindEvents();
 bindTooltips();
 $$(".range").forEach(setRangeFill);
